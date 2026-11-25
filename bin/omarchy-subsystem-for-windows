@@ -5,7 +5,8 @@
 # omarchy:subcommand=create <name> [--version V] [--ram N] [--cores N] [--disk N] [--no-internet] — Create another VM
 # omarchy:subcommand=config <name> [KEY=VALUE ...] — Show or change a VM's settings
 # omarchy:subcommand=instances [--json] — List the VMs and their state
-# omarchy:subcommand=launch [name] [-k] — Start a VM and connect over RDP
+# omarchy:subcommand=launch [name] — Start a VM and connect over RDP in the background
+# omarchy:subcommand=relaunch [name] — Stop a VM and start it again
 # omarchy:subcommand=stop [name] — Stop a VM
 # omarchy:subcommand=status [name] — Show a VM's status
 # omarchy:subcommand=remove [name] — Remove a VM and its data
@@ -1826,11 +1827,6 @@ remove_windows() {
 }
 
 launch_windows() {
-  KEEP_ALIVE=false
-  if [[ $1 = "--keep-alive" ]] || [[ $1 = "-k" ]]; then
-    KEEP_ALIVE=true
-  fi
-
   if ! migrate_legacy_compose; then
     if [[ ! -f $COMPOSE_FILE ]]; then
       echo "Windows VM not configured. Please run: omarchy-subsystem-for-windows install"
@@ -1862,13 +1858,6 @@ launch_windows() {
   fi
 
   # Build the connection info
-  if [[ $KEEP_ALIVE = "true" ]]; then
-    LIFECYCLE="VM will keep running after RDP closes
-To stop: omarchy-subsystem-for-windows stop"
-  else
-    LIFECYCLE="VM will auto-stop when RDP closes"
-  fi
-
   gum style \
     --border normal \
     --padding "1 2" \
@@ -1876,7 +1865,8 @@ To stop: omarchy-subsystem-for-windows stop"
     --align center \
     "Connecting to Windows VM" \
     "" \
-    "$LIFECYCLE"
+    "The session opens in the background" \
+    "To stop the VM: omarchy-subsystem-for-windows stop"
 
   # FreeRDP 3 tries Kerberos before NTLM for NLA, and krb5 ships /etc/krb5.conf
   # as the MIT sample with default_realm = ATHENA.MIT.EDU. Every connect then
@@ -1927,44 +1917,54 @@ To stop: omarchy-subsystem-for-windows stop"
     RDP_ARGS+=("$RDP_SCALE")
   fi
 
-  # Connect with RDP in fullscreen (auto-detects resolution). The arguments go
-  # in over stdin rather than on the command line: /proc/<pid>/cmdline is
-  # world-readable, so passing the VM password as /p:"$WIN_PASS" would show it
-  # to every other user on the machine for as long as the session is open.
-  # /args-from must stay the only argument here — FreeRDP rejects it outright
-  # when it is combined with any other, so new flags belong in RDP_ARGS above.
-  printf '%s\n' "${RDP_ARGS[@]}" | xfreerdp3 /args-from:stdin
-  RDP_STATUS=$?
-  # Connection errors include server denial below 128; only normal session
-  # endings should stop a running VM. FreeRDP also uses 0 for a closed window.
-  case $RDP_STATUS in
-  0 | 1 | 2 | 3 | 4 | 5 | 11 | 12) ;;
-  *)
-    echo ""
-    echo "RDP connection failed. Windows VM is still running."
-    echo "Try again, or connect at: http://127.0.0.1:$WEB_PORT"
-    echo "To stop it: omarchy-subsystem-for-windows stop"
-    # The desktop entry runs without a terminal, so the lines above go unseen there.
-    omarchy-notification-send "Windows VM" "$(omarchy-i18n windowsVm.rdpFailed "http://127.0.0.1:$WEB_PORT")"
-    return "$RDP_STATUS"
-    ;;
-  esac
+  # Connect with RDP in fullscreen (auto-detects resolution). The client runs
+  # detached: launch returns to the shell at once and the VM keeps running
+  # until `stop`, so the terminal is never held open by the session.
+  #
+  # The arguments go in a private file rather than on the command line:
+  # /proc/<pid>/cmdline is world-readable, so /p:"$WIN_PASS" there would show
+  # the password to every other local user for as long as the session is open.
+  # The file is 0600, the same protection as the credentials file, and the
+  # detached process removes it when the client exits. /args-from must stay the
+  # only argument the client receives — FreeRDP rejects it when combined with
+  # any other, so new flags belong in RDP_ARGS above.
+  local args_file suffix=""
+  args_file=$(mktemp "$HOME/.config/windows/rdp-args.XXXXXX") || {
+    echo "omarchy-subsystem-for-windows: could not create the RDP argument file" >&2
+    return 1
+  }
+  chmod 0600 "$args_file"
+  printf '%s\n' "${RDP_ARGS[@]}" >"$args_file"
 
-  # After RDP closes, stop the container unless --keep-alive was specified
-  if [[ $KEEP_ALIVE = "false" ]]; then
-    echo ""
-    echo "RDP session closed. Stopping Windows VM..."
-    if priv down; then
-      echo "Windows VM stopped."
-    else
-      echo "⚠️  Could not stop the Windows VM (authorization declined?)."
-      echo "   It may still be running. Stop it with: omarchy-subsystem-for-windows stop"
-    fi
-  else
-    echo ""
-    echo "RDP session closed. Windows VM is still running."
-    echo "To stop it: omarchy-subsystem-for-windows stop"
+  # A failed connection has to reach a user who launched from a launcher without
+  # a terminal, so the detached process reports its own failure. Codes 0-5 and
+  # 11-12 are normal session endings; anything else means the session never
+  # connected and the VM is still up.
+  WEB_PORT=$WEB_PORT setsid bash -c '
+    xfreerdp3 "/args-from:file:$1" >/dev/null 2>&1
+    rc=$?
+    rm -f -- "$1"
+    case $rc in
+    0 | 1 | 2 | 3 | 4 | 5 | 11 | 12) ;;
+    *)
+      omarchy-notification-send "Windows VM" "RDP connection failed. The VM is still running. Watch it at http://127.0.0.1:$WEB_PORT" >/dev/null 2>&1 || true
+      ;;
+    esac
+  ' _ "$args_file" >/dev/null 2>&1 &
+
+  [[ $INSTANCE == default ]] || suffix=" $INSTANCE"
+  echo "RDP session started in the background."
+  echo "To stop the VM: omarchy-subsystem-for-windows stop$suffix"
+}
+
+# Apply a configuration change. A container only picks up a new compose when it
+# is recreated, so relaunch stops the VM first and then starts it again.
+relaunch_windows() {
+  if [[ -f $COMPOSE_FILE ]]; then
+    echo "Stopping Windows VM..."
+    priv down >/dev/null 2>&1 || true
   fi
+  launch_windows "$@"
 }
 
 # --- installing a Windows program into a guest -------------------------------
@@ -2447,8 +2447,10 @@ show_usage() {
   echo "                                            --silent --stop-after"
   echo "  instances [--json]               List the VMs and their state"
   echo "  config <name> [KEY=VALUE ...]    Show or change a VM's settings"
-  echo "  launch [name] [options]          Start a VM (if needed) and connect via RDP"
-  echo "                                   Options: --keep-alive, -k"
+  echo "  launch [name]                    Start a VM (if needed) and connect via RDP"
+  echo "                                   The session opens in the background"
+  echo "  relaunch [name]                  Stop the VM and start it again"
+  echo "                                   Apply a configuration change"
   echo "  stop [name]                      Stop a running VM"
   echo "  status [name]                    Show a VM's status"
   echo "  remove [name]                    Remove a VM and its disk"
@@ -2550,17 +2552,14 @@ remove)
   remove_windows
   ;;
 launch | start)
-  # A leading option means the default instance; otherwise the next word is the
-  # instance name and anything after it is passed through as launch options.
-  if [[ ${2:-} == -* ]]; then
-    select_instance default || exit 1
-    launch_windows "$2"
-  else
-    select_instance "${2:-default}" || exit 1
-    shift
-    (($#)) && shift
-    launch_windows "${1:-}"
-  fi
+  select_instance "${2:-default}" || exit 1
+  launch_windows
+  ;;
+relaunch | restart)
+  # Stop the VM and start it again, so a configuration change reaches the
+  # guest: a container only picks up a new compose when it is recreated.
+  select_instance "${2:-default}" || exit 1
+  relaunch_windows
   ;;
 stop | down)
   select_instance "${2:-default}" || exit 1

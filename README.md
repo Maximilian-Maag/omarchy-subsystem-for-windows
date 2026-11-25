@@ -44,6 +44,7 @@ omarchy-subsystem-for-windows create offline --no-internet --start
 omarchy-subsystem-for-windows instances [--json]       # list the VMs
 omarchy-subsystem-for-windows config work ram=16G      # change a setting
 omarchy-subsystem-for-windows launch work              # start if needed, connect
+omarchy-subsystem-for-windows relaunch work            # stop, then launch again
 omarchy-subsystem-for-windows stop work
 omarchy-subsystem-for-windows status work
 omarchy-subsystem-for-windows remove work
