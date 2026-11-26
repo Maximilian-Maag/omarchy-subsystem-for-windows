@@ -1826,6 +1826,23 @@ remove_windows() {
   echo "Windows VM removal completed!"
 }
 
+# The image's Samba server takes its NetBIOS name from the first label of its
+# "host.lan" hostname, so it announces itself as "host" while the guest is told
+# to open \\host.lan\Data. Samba then rejects the full name in a DFS path
+# ("Hostname host.lan is not ours"), so the guest's UNC paths fail even though
+# the share itself is reachable. Add the full name as a NetBIOS alias and reload
+# the running server. The image rewrites smb.conf on every start, so this runs
+# after each bring-up and is idempotent.
+add_samba_alias() {
+  docker exec "$CONTAINER" sh -c '
+    conf=/etc/samba/smb.conf
+    [ -f "$conf" ] || exit 0
+    grep -q "^[[:space:]]*netbios aliases" "$conf" ||
+      sed -i "/^\[global\]/a\   netbios aliases = host.lan" "$conf"
+    smbcontrol smbd reload-config >/dev/null 2>&1 || true
+  ' >/dev/null 2>&1 || true
+}
+
 launch_windows() {
   if ! migrate_legacy_compose; then
     if [[ ! -f $COMPOSE_FILE ]]; then
@@ -1856,6 +1873,8 @@ launch_windows() {
     omarchy-notification-send -u critical "Windows VM" "$(omarchy-i18n windowsVm.notReady "http://127.0.0.1:$WEB_PORT")"
     exit 1
   fi
+
+  add_samba_alias
 
   # Build the connection info
   gum style \
@@ -2073,6 +2092,8 @@ install_exe() {
     echo "   Then try again, or check: omarchy-subsystem-for-windows status"
     return 1
   fi
+
+  add_samba_alias
 
   # Same Kerberos note as launch: a realm-less krb5 config makes FreeRDP fall
   # straight through to NTLM against the local Windows account.

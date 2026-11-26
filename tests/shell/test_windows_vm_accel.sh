@@ -28,7 +28,9 @@ STUB_BIN="$TMPDIR/bin"
 mkdir -p "$STUB_BIN"
 printf '#!/bin/bash\nexit 0\n' >"$STUB_BIN/omarchy-hw-x86"
 printf '#!/bin/bash\nexit 0\n' >"$STUB_BIN/ss"
-chmod +x "$STUB_BIN/omarchy-hw-x86" "$STUB_BIN/ss"
+# Record the in-container Samba fix so the test can assert it was applied.
+printf '#!/bin/bash\nprintf "docker %%s\\n" "$*" >>"%s/docker-calls"\nexit 0\n' "$TMPDIR" >"$STUB_BIN/docker"
+chmod +x "$STUB_BIN/omarchy-hw-x86" "$STUB_BIN/ss" "$STUB_BIN/docker"
 PATH="$STUB_BIN:$PATH"
 
 set -- help
@@ -144,7 +146,12 @@ cmp -s "$pe" "$shared/setup.exe" || fail "staged installer differs from the sour
 grep -qxF '/shell:"\\host.lan\Data\setup.exe"' "$TMPDIR/xfreerdp-args" ||
   fail "the guest was not told to run the staged installer: [$(tr '\n' ' ' <"$TMPDIR/xfreerdp-args")]"
 grep -q '^/v:127\.0\.0\.1:' "$TMPDIR/xfreerdp-args" || fail "the client was not pointed at the VM"
-pass "install stages the file and runs it through the guest's RDP session"
+# The image's Samba server answers to "host", but the guest opens \\host.lan\Data;
+# without the alias the staged file is unreachable. The fix must run before the
+# client is launched.
+grep -q 'netbios aliases' "$TMPDIR/docker-calls" ||
+  fail "the Samba alias was not applied before the install: [$(cat "$TMPDIR/docker-calls" 2>/dev/null)]"
+pass "install stages the file, fixes the Samba name and runs it through RDP"
 
 # An MSI goes through msiexec, and --args is appended verbatim.
 select_instance plain
