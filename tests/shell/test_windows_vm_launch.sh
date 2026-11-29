@@ -13,6 +13,14 @@ trap 'rm -rf "$test_tmp"' EXIT
 
 fake_bin="$test_tmp/bin"
 mkdir -p "$fake_bin" "$test_tmp/home"
+# The engine refuses to run on a non-x86_64 host, and it asks Omarchy's own helper
+# rather than uname. A CI image has no omarchy-hw-x86, so it is stubbed here the
+# way every other engine suite stubs it — without this the suite exits 1 with no
+# output on any machine that is not an Omarchy install.
+cat >"$fake_bin/omarchy-hw-x86" <<'STUB'
+#!/bin/bash
+exit 0
+STUB
 cat >"$fake_bin/hyprctl" <<'STUB'
 #!/bin/bash
 echo '[{"focused":true,"scale":1.0}]'
