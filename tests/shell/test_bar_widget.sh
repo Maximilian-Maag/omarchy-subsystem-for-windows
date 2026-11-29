@@ -1,0 +1,72 @@
+#!/bin/bash
+# The bar widget is a second front end on the same engine. Three things have to
+# hold for it not to become a second source of truth: the manifest must point at
+# a file that exists, the widget must use the manifest's id (the shell keys both
+# IPC and the bar layout on that string), and everything it shows must come from
+# `instances --json` — the listing the engine already prints.
+
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
+
+MANIFEST="$ROOT/manifest.json"
+PANEL="$ROOT/Panel.qml"
+SERVICE="$ROOT/Service.qml"
+
+[[ -f $MANIFEST ]] || fail "manifest.json exists"
+[[ -f $PANEL ]] || fail "Panel.qml exists at the repository root"
+[[ -f $SERVICE ]] || fail "Service.qml exists at the repository root"
+
+manifest_field() {
+  python3 - "$MANIFEST" "$1" <<'PY'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+value = manifest
+for key in sys.argv[2].split("."):
+    value = (value or {}).get(key) if isinstance(value, dict) else None
+print(value if isinstance(value, (str, int)) else "")
+PY
+}
+
+id=$(manifest_field id)
+kinds=$(python3 - "$MANIFEST" <<'PY'
+import json, sys
+print(" ".join(json.load(open(sys.argv[1])).get("kinds", [])))
+PY
+)
+entry=$(manifest_field "entryPoints.barWidget")
+
+[[ -n $id ]] || fail "the manifest has an id"
+[[ $kinds == *bar-widget* ]] || fail "the manifest declares the bar-widget kind" "kinds: $kinds"
+[[ $entry == "Panel.qml" ]] || fail "entryPoints.barWidget points at Panel.qml" "got: $entry"
+[[ -f $ROOT/$entry ]] || fail "the declared entry point exists"
+pass "the manifest declares a bar widget whose entry point exists"
+
+# The shell keys IPC and the bar layout on the manifest id; a widget that names a
+# different string silently loses its handler and its bar slot.
+grep -qF "moduleName: \"$id\"" "$PANEL" || fail "Panel.qml uses the manifest id as moduleName"
+grep -qF "ipcTarget: \"$id\"" "$PANEL" || fail "Panel.qml uses the manifest id as ipcTarget"
+pass "the widget and the manifest agree on the id"
+
+# One source of truth for state.
+grep -qF "instances --json" "$SERVICE" || fail "Service.qml reads instances --json"
+grep -qF "omarchy-subsystem-for-windows" "$SERVICE" || fail "Service.qml calls the engine by name"
+pass "the panel is built from instances --json"
+
+# Every verb the panel offers has to reach the engine, not a reimplementation of
+# it: launch, stop, remove and create are the engine's own words.
+for verb in launch stop remove create; do
+  grep -qE "\[\"$verb\"" "$PANEL" || fail "the panel drives the engine's '$verb'"
+done
+pass "the panel drives launch, stop, remove and create"
+
+# Text, not a glyph: the label is the word the panel is named after, because a
+# symbol has to be recognised where a word can be read.
+grep -qF '"VM "' "$PANEL" || fail "the bar label is the word VM, not an icon"
+pass "the bar label is a word"
+
+if command -v omarchy >/dev/null 2>&1; then
+  omarchy plugin validate "$ROOT" >/dev/null 2>&1 || fail "omarchy plugin validate accepts the manifest"
+  pass "omarchy plugin validate accepts the manifest"
+else
+  skip "omarchy plugin validate (omarchy not on PATH)"
+fi

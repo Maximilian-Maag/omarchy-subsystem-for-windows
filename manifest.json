@@ -1,16 +1,26 @@
 {
   "schemaVersion": 1,
-  "id": "Maximilian-Maag.subsystem-for-windows",
+  "id": "maximilian-maag.subsystem-for-windows",
   "name": "Subsystem for Windows",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Maximilian-Maag",
   "license": "MIT",
-  "description": "Runs Windows as a KVM guest inside a privileged Docker container on the Omarchy desktop: one VM per named instance, each with its own disk, ports, network and settings. Creates and configures instances, launches them over RDP, stops and removes them, and keeps the compose file root-owned so a privileged bring-up never consumes a file a user process could rewrite.",
+  "description": "Runs Windows as a KVM guest inside a privileged Docker container on the Omarchy desktop: one VM per named instance, each with its own disk, ports, network and settings, plus a bar widget that shows what is running and launches, stops or removes an instance. Creates and configures instances, launches them over RDP, and keeps the compose file root-owned so a privileged bring-up never consumes a file a user process could rewrite.",
   "kinds": [
-    "cli"
+    "cli",
+    "bar-widget"
   ],
   "activation": "auto",
-  "entryPoints": {},
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Windows VM",
+    "description": "Runs a Windows VM as a KVM guest in a privileged container: one instance per name, launched over RDP, with the running state in the bar.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  },
   "omarchy_meta": {
     "installScript": "install.sh",
     "features": [
@@ -19,7 +29,8 @@
       "The compose file lives in a root-owned directory and is written only by the elevated, input-validated write_compose action",
       "launch starts the VM if needed and connects over RDP; a session that connected but ended stops the VM, a failed connection leaves it running and says so",
       "The internet toggle recreates the container's network attachment with masquerading disabled, so an offline instance cannot reach the network",
-      "instances --json reports each VM's name, state, ports and storage for scripts and panels"
+      "instances --json reports each VM's name, state, ports and storage; the bar widget reads exactly that, so the panel never guesses",
+      "The bar widget shows a word and a state dot, lists instances, and launches, stops or removes them from the keyboard"
     ]
   }
 }

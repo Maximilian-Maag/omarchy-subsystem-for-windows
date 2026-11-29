@@ -1,0 +1,112 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+
+// The bar widget's only source of truth is the engine's own `instances --json`:
+// it already reports each VM's name, state, ports and storage, so the panel never
+// guesses at what the container is doing. One short-lived process per poll, and a
+// fast poll while a VM is up because a state that lags behind a click reads as a
+// broken button.
+Item {
+  id: root
+
+  property bool installed: false
+  property string lastError: ""
+  property var instances: []
+
+  readonly property int count: instances.length
+  readonly property int running: countOf("running")
+
+  // A single instance in a state nobody asked for still has to be visible: the
+  // list is what the panel renders, so it is rebuilt whole rather than mutated.
+  function countOf(state) {
+    var n = 0
+    for (var i = 0; i < instances.length; i++)
+      if (instances[i].status === state) n++
+    return n
+  }
+
+  function refresh() {
+    if (probe.running) return
+    probe.running = true
+  }
+
+  function apply(raw) {
+    var text = String(raw || "").trim()
+    if (text === "" || text === "NOT_INSTALLED") {
+      root.installed = false
+      root.instances = []
+      return
+    }
+    var rows = []
+    var lines = text.split("\n")
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim()
+      if (line === "") continue
+      try { rows.push(JSON.parse(line)) } catch (e) { continue }
+    }
+    rows.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)) })
+    root.installed = true
+    root.instances = rows
+  }
+
+  // A command the panel starts itself (launch, stop, remove, create) reports back
+  // through this, so a failure shows as a sentence instead of a silent no-op.
+  function run(args, onDone) {
+    action.command = ["omarchy-subsystem-for-windows"].concat(args)
+    action.onExit = onDone
+    action.running = true
+  }
+
+  property var onExit: null
+
+  Process {
+    id: probe
+    command: ["sh", "-c",
+      "command -v omarchy-subsystem-for-windows >/dev/null 2>&1 || { echo NOT_INSTALLED; exit 0; }; " +
+      "omarchy-subsystem-for-windows instances --json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.apply(text)
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: if (String(text).trim() !== "") root.lastError = String(text).trim().substring(0, 200)
+    }
+  }
+
+  Process {
+    id: action
+    property var onExit: null
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: if (String(text).trim() !== "") root.lastError = ""
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: if (String(text).trim() !== "") root.lastError = String(text).trim().substring(0, 200)
+    }
+    onExited: (code) => {
+      if (code !== 0 && root.lastError === "")
+        root.lastError = "exit " + code
+      if (typeof action.onExit === "function") action.onExit(code)
+      action.onExit = null
+      root.refresh()
+    }
+  }
+
+  Timer {
+    interval: 800
+    running: true
+    repeat: false
+    onTriggered: root.refresh()
+  }
+
+  Timer {
+    interval: root.running > 0 ? 3000 : 15000
+    running: true
+    repeat: true
+    onTriggered: root.refresh()
+  }
+}
