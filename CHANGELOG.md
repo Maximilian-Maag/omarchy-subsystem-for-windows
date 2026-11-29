@@ -13,6 +13,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The README carries the plugin id, kind, licence and the elevated paths a reader
+  has to agree to before installing, and names the real clone URL instead of a
+  placeholder: that is what the marketplace listing shows and checks.
+
 ### Added
 
 - Hardware acceleration toggles per instance: `gpu` and `audio` settings, `--gpu`
