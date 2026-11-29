@@ -4,7 +4,7 @@ Windows as a KVM guest inside a privileged Docker container, managed from the
 Omarchy desktop. One VM per named instance, each with its own disk, ports, network
 and settings. This repository packages the engine as an Omarchy plugin.
 
-Plugin id: `Maximilian-Maag.subsystem-for-windows`.
+Plugin id: `maximilian-maag.subsystem-for-windows`.
 
 ## Install
 
@@ -26,6 +26,34 @@ deliberate: every privileged action re-executes the command through `pkexec`, an
 that path refuses a symlink or anything a non-root user could have written. Re-run
 `./install.sh` after `git pull`.
 
+## Remove
+
+```bash
+omarchy plugin remove maximilian-maag.subsystem-for-windows --yes
+./install.sh --uninstall          # removes the copy on PATH and the `osw` alias
+```
+
+`--uninstall` leaves the engine alone if the file on PATH differs from this
+checkout, so an unrelated command with the same name is never deleted. Instances
+are not touched: `omarchy-subsystem-for-windows remove <name>` disposes of one.
+
+## Bar widget
+
+With the plugin enabled, the bar carries a `VM` label — `VM 1` while one instance
+is up — and clicking it opens the panel:
+
+```
+Enter / l   launch the selected instance over RDP
+s           stop it
+r           remove it and its disk (asks a second time)
+n           type a name and press Enter to create with the engine's defaults
+c           open `create --help` in a terminal, for versions, RAM and ports
+```
+
+The panel is built from `instances --json`, so nothing it shows is guessed. Put it
+somewhere else in the bar with `omarchy bar move
+maximilian-maag.subsystem-for-windows --section right`.
+
 ## Requirements
 
 - An x86_64 machine with KVM (the guest is x86_64).
@@ -44,6 +72,7 @@ omarchy-subsystem-for-windows create offline --no-internet --start
 omarchy-subsystem-for-windows instances [--json]       # list the VMs
 omarchy-subsystem-for-windows config work ram=16G      # change a setting
 omarchy-subsystem-for-windows launch work              # start if needed, connect
+omarchy-subsystem-for-windows relaunch work            # stop, then launch again
 omarchy-subsystem-for-windows stop work
 omarchy-subsystem-for-windows status work
 omarchy-subsystem-for-windows remove work
@@ -118,8 +147,10 @@ skip when one is unavailable.
 
 ```
 bin/omarchy-subsystem-for-windows   the engine (one bash script)
+Panel.qml                           the bar widget and its panel (kind: bar-widget)
+Service.qml                         polls `instances --json` for the panel
 install.sh                          validate + copy the engine onto PATH
-manifest.json                       plugin manifest (kind: cli)
+manifest.json                       plugin manifest (kinds: cli, bar-widget)
 policy.json                         policy as code, test kinds, mutation floor
 tests/shell/                        shell suites
 tests/mutation.json                 mutation targets and exemptions

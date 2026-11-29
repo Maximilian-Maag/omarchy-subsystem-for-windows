@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0] - 2026-11-29
+
+### Added
+
+- A bar widget (`kinds: ["cli", "bar-widget"]`): a "VM" label that carries the
+  number of running instances, and a panel listing every instance the engine
+  reports — Enter launches, `s` stops, `r` asks twice before removing, `n` creates
+  one with the engine's defaults, right-click opens the install wizard in a
+  terminal. The panel reads `instances --json` and nothing else, so a state it
+  shows is a state the engine reported.
+
 ## [Unreleased]
 
 ### Added
