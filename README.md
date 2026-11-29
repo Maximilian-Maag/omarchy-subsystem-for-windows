@@ -150,7 +150,7 @@ bin/omarchy-subsystem-for-windows   the engine (one bash script)
 Panel.qml                           the bar widget and its panel (kind: bar-widget)
 Service.qml                         polls `instances --json` for the panel
 install.sh                          validate + copy the engine onto PATH
-manifest.json                       plugin manifest (kinds: cli, bar-widget)
+manifest.json                       plugin manifest (kind: bar-widget)
 policy.json                         policy as code, test kinds, mutation floor
 tests/shell/                        shell suites
 tests/mutation.json                 mutation targets and exemptions
