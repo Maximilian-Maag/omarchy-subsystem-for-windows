@@ -4,20 +4,29 @@ Windows as a KVM guest inside a privileged Docker container, managed from the
 Omarchy desktop. One VM per named instance, each with its own disk, ports, network
 and settings. This repository packages the engine as an Omarchy plugin.
 
-Plugin id: `maximilian-maag.subsystem-for-windows`.
+| Field | Value |
+|-------|-------|
+| Plugin id | `maximilian-maag.subsystem-for-windows` |
+| Kind | `bar-widget` — entry point `Panel.qml` |
+| Licence | MIT |
+| Requires | x86_64 host with KVM, Docker with the compose plugin, polkit, `xfreerdp3` |
+| Elevates | `install.sh` writes a root-owned copy to `/usr/local/bin`; the engine re-executes itself through `pkexec` for privileged actions |
 
 ## Install
 
 ```bash
-git clone <this repo> ~/Work/omarchy-subsystem-for-windows
+git clone https://github.com/Maximilian-Maag/omarchy-subsystem-for-windows \
+    ~/Work/omarchy-subsystem-for-windows
 cd ~/Work/omarchy-subsystem-for-windows
 ./install.sh
 ```
 
-Or let the plugin manager do it:
+Or let the plugin manager clone it, then run the installer it never runs itself
+(the engine and the bar widget are two halves of one repo):
 
 ```bash
-omarchy plugin add <repo-url> --yes
+omarchy plugin add https://github.com/Maximilian-Maag/omarchy-subsystem-for-windows --yes
+bash ~/.config/omarchy/plugins/maximilian-maag.subsystem-for-windows/install.sh
 ```
 
 `install.sh` validates the manifest and copies the engine to
@@ -157,3 +166,7 @@ tests/mutation.json                 mutation targets and exemptions
 tools/                              run_tests.sh, policy_check.py, mutator.py
 docs/architecture.md                the invariants and the test that proves each
 ```
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
