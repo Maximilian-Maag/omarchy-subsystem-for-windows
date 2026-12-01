@@ -29,6 +29,7 @@ ENGINE="$REPO/bin/omarchy-subsystem-for-windows"
 TARGET=$ENGINE
 TAG=""
 DIGEST=""
+DIGEST_GIVEN=0
 PRINT_ONLY=0
 CHECK_ONLY=0
 
@@ -65,12 +66,20 @@ digest_ok() { [[ $1 =~ ^sha256:[0-9a-f]{64}$ ]]; }
 # produce pins the engine then declines to use.
 ref_ok() { [[ $1 =~ ^([a-z0-9-]+(\.[a-z0-9-]+)*(:[0-9]{1,5})?/)?[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9._-]{1,128})?@sha256:[0-9a-f]{64}$ ]]; }
 
-# The repository part of the current pin (`dockurr/windows`), so the tag can be
-# resolved without hard-coding the upstream name twice.
+# The repository part of the current pin, so a tag can be resolved without
+# hard-coding the upstream name twice. The digest goes first, then a tag only
+# from the final path component: `registry.example:5000/team/windows:1.0@sha256:…`
+# must keep its host and port, and a repository whose last component has no tag
+# must not lose its port to the tag strip.
 repository() {
-  local ref
+  local ref name
   ref=$(current_ref) || return 1
-  printf '%s\n' "${ref%%[:@]*}"
+  name=${ref%%@*}
+  if [[ ${name##*/} == *:* ]]; then
+    name=${name%:*}
+  fi
+  [[ -n $name ]] || return 1
+  printf '%s\n' "$name"
 }
 
 current_ref() {
@@ -134,6 +143,7 @@ while (($#)); do
   --digest)
     (($# >= 2)) || usage
     DIGEST=$2
+    DIGEST_GIVEN=1
     shift 2
     ;;
   --print) PRINT_ONLY=1; shift ;;
@@ -159,7 +169,14 @@ if ((CHECK_ONLY)); then
 fi
 
 [[ -n $TAG ]] || usage
-[[ -n $DIGEST ]] || DIGEST=$(resolve_digest "$TAG") || exit 1
+# An explicitly supplied digest is validated here and never falls through to the
+# registry: `--digest ""` is a mistake, not a request to resolve the tag, and a
+# documented offline path must not touch the network.
+if ((DIGEST_GIVEN)); then
+  digest_ok "$DIGEST" || die "refusing an empty or malformed digest: [$DIGEST]"
+else
+  DIGEST=$(resolve_digest "$TAG") || exit 1
+fi
 REF="$(repository):${TAG}@${DIGEST}"
 ref_ok "$REF" || die "refusing to write a mutable or malformed image reference: $REF"
 

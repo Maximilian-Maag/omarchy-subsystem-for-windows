@@ -145,8 +145,11 @@ The container image is pinned to an immutable digest
 container receives `/dev/kvm`, `/dev/net/tun`, `NET_ADMIN` and the guest's
 storage and share mounts, so a tag would let a registry-side change run new code
 with host-facing privileges while every commit here stayed identical. The
-privileged writer refuses to emit a compose whose image carries no digest.
-Updating the pin is a reviewed commit, not a runtime resolution:
+privileged writer refuses to emit a compose whose image carries no digest, and a
+compose written before the pin existed is re-pinned in place the next time the
+VM starts (Docker recreates the container from the pinned digest; the guest disk
+and shared folder are untouched). Updating the pin is a reviewed commit, not a
+runtime resolution:
 
 ```bash
 tools/pin-image-digest.sh 6.07   # resolve the tag, rewrite the single pin line

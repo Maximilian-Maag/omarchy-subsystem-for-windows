@@ -79,18 +79,46 @@ diff -q <(grep -v '^IMAGE=' "$ENGINE") <(grep -v '^IMAGE=' "$fixture") >/dev/nul
 [[ $(stat -c '%a' "$fixture") == 750 ]] || fail "the rewritten engine keeps its mode"
 pass "the tool rewrites exactly the IMAGE= line"
 
-# A bad digest or a bad tag is refused and the file is left alone.
+# A bad digest or a bad tag is refused and the file is left alone. The digest is
+# validated before any registry access, so `--digest ""` must not fall through to
+# the network: a curl that records its invocation proves the offline path.
+marker="$TMPDIR/curl-was-called"
+net="$TMPDIR/net"
+mkdir -p "$net"
+printf '#!/bin/bash\ntouch %q\nexit 22\n' "$marker" >"$net/curl"
+chmod +x "$net/curl"
 before=$(cat "$fixture")
 for bad in "sha256:${HEX64:0:63}" "${HEX64^^}" "sha256:${HEX64^^}" "9.99" ""; do
-  bash "$TOOL" --file "$fixture" --tag 9.99 --digest "$bad" >/dev/null 2>&1 &&
+  PATH="$net:$PATH" bash "$TOOL" --file "$fixture" --tag 9.99 --digest "$bad" >/dev/null 2>&1 &&
     fail "the tool accepted a malformed digest: [$bad]"
 done
+[[ ! -e $marker ]] || fail "an explicit digest reached the registry instead of being validated"
 bash "$TOOL" --file "$fixture" --tag 'bad tag' --digest "sha256:$HEX64" >/dev/null 2>&1 &&
   fail "the tool accepted a tag that cannot form a reference"
 bash "$TOOL" --file "$fixture" --tag '9.99@sha256' --digest "sha256:$HEX64" >/dev/null 2>&1 &&
   fail "the tool accepted a tag containing a digest separator"
 [[ $(cat "$fixture") == "$before" ]] || fail "a refused digest changed the engine"
 pass "the tool refuses a malformed digest or tag and leaves the file untouched"
+
+# The repository is read out of the pin: a digest and a tag are stripped from
+# the end, a registry host and port are not. A wrong parse would silently pin a
+# different repository.
+for pair in \
+  'dockurr/windows:6.06@SHA|dockurr/windows' \
+  'registry.example:5000/team/windows:1.0@SHA|registry.example:5000/team/windows' \
+  'registry.example:5000/team/windows@SHA|registry.example:5000/team/windows' \
+  'ghcr.io/a/b/c:2@SHA|ghcr.io/a/b/c'; do
+  ref=${pair%%|*}
+  want=${pair##*|}
+  sed -i "s|^IMAGE=.*\$|IMAGE=\"${ref/@SHA/@sha256:$HEX64}\"|" "$fixture"
+  got=$(bash "$TOOL" --file "$fixture" --print --tag 9.99 --digest "sha256:$HEX64")
+  [[ $got == "${want}:9.99@sha256:$HEX64" ]] || fail "the repository was parsed wrong for $ref: got $got"
+done
+# Back to the shipped pin, so the cases below start from a known reference.
+cp "$ENGINE" "$fixture"
+chmod 0750 "$fixture"
+before=$(cat "$fixture")
+pass "the tool keeps the registry host and port and strips only the tag"
 
 # --print resolves and writes nothing.
 bash "$TOOL" --file "$fixture" --print --tag 9.99 --digest "sha256:$HEX64" >"$TMPDIR/printed" ||

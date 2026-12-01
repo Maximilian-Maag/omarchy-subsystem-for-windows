@@ -1124,6 +1124,9 @@ compose_needs_security_migration() {
   local storage shared
   [[ -f $COMPOSE_FILE ]] || return 1
   resolve_caller || return 1
+  # An unpinned image is a migration in its own right: bring-up has to rewrite
+  # the root-owned compose before Docker starts it, which needs root.
+  compose_image_pinned || return 0
   [[ $(mount_source_count /storage) == 1 && $(mount_source_count /shared) == 1 ]] || return 1
   storage=$(get_mount_source /storage)
   shared=$(get_mount_source /shared)
@@ -1147,6 +1150,66 @@ mount_source_count() {
 compose_web_protected() {
   [[ $(sed -n 's/^[[:space:]]*PROTECT:.*$/x/p' "$COMPOSE_FILE" | wc -l) == 1 &&
     $(sed -n 's/^[[:space:]]*PROTECT:[[:space:]]*"Y"[[:space:]]*$/x/p' "$COMPOSE_FILE" | wc -l) == 1 ]]
+}
+
+# The image reference a saved compose actually names. Compared as a string, not
+# as a pattern: the pinned reference contains `.`, `:` and `@`, and a regex match
+# on it would accept look-alikes.
+compose_image_ref() {
+  sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "$COMPOSE_FILE" | head -n1
+}
+
+compose_image_pinned() {
+  local ref
+  ref=$(compose_image_ref)
+  [[ -n $ref && $ref == "$IMAGE" ]]
+}
+
+# Rewrite the image line of an already trusted compose to the pinned constant.
+# The constant is the only input, so this cannot widen anything: the settings,
+# mounts and password in the file are preserved byte for byte, and a file with
+# no single image line is refused rather than "repaired".
+rewrite_compose_image() {
+  local tmp
+  tmp=$(mktemp "$RUNTIME_DIR/.compose.XXXXXX") || return 1
+  awk -v image="$IMAGE" '
+    /^[[:space:]]*image:/ { print "    image: " image; next }
+    { print }
+  ' "$COMPOSE_FILE" >"$tmp" || { rm -f "$tmp"; return 1; }
+  [[ $(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "$tmp" | wc -l) == 1 ]] || {
+    rm -f "$tmp"
+    return 1
+  }
+  chmod 0640 "$tmp" || { rm -f "$tmp"; return 1; }
+  if ((EUID == 0)); then
+    chown root:docker "$tmp" 2>/dev/null || chown root:root "$tmp" || {
+      rm -f "$tmp"
+      return 1
+    }
+  fi
+  mv -fT -- "$tmp" "$COMPOSE_FILE" || { rm -f "$tmp"; return 1; }
+}
+
+# Bring-up must never hand Docker a compose that names a mutable image: a
+# compose written before the pin existed still says `dockurr/windows`, and `up`
+# would start exactly that, which is the finding this migration closes. Re-pin
+# in place, or refuse. Only root may rewrite the root-owned compose, and the
+# user side already forces the elevation (compose_needs_security_migration).
+ensure_compose_image_pinned() {
+  compose_image_pinned && return 0
+  assert_compose_trusted || {
+    echo "omarchy-subsystem-for-windows: refusing an untrusted compose file" >&2
+    return 1
+  }
+  ((EUID == 0)) || {
+    echo "omarchy-subsystem-for-windows: the saved VM compose names a mutable image and needs an authorized migration" >&2
+    return 1
+  }
+  rewrite_compose_image || {
+    echo "omarchy-subsystem-for-windows: could not pin the image in the saved compose" >&2
+    return 1
+  }
+  compose_image_pinned
 }
 
 rewrite_compose_security() {
@@ -1255,7 +1318,7 @@ ensure_instance_network() {
   }
 }
 
-__priv_up() { assert_mounts_safe && ensure_instance_network && dc up -d; }
+__priv_up() { assert_mounts_safe && ensure_compose_image_pinned && ensure_instance_network && dc up -d; }
 
 __priv_down() { dc down; }
 
@@ -1277,6 +1340,7 @@ rdp_port_ready() { rdp_confirm "$RDP_PORT"; }
 # accepts connections, all under one elevation so polling never prompts again.
 __priv_up_wait() {
   assert_mounts_safe || return 1
+  ensure_compose_image_pinned || return 1
   local status
   status=$(docker inspect --format='{{.State.Status}}' "$CONTAINER" 2>/dev/null)
   if [[ $status != "running" ]]; then

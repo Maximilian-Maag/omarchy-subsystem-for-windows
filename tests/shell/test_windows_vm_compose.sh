@@ -187,6 +187,30 @@ assert_mounts_safe 2>/dev/null && fail "writable compose accepted"
 chmod 0640 "$COMPOSE"
 pass "bring-up rejects tampered, duplicate, unprotected, and writable compose inputs"
 
+# A compose written before the image was pinned still names the mutable
+# reference, and `up` would start exactly that. Bring-up re-pins it before Docker
+# runs: only root may rewrite the root-owned file, and the user side forces that
+# elevation through compose_needs_security_migration.
+reset_case
+prepare_user_mount_sources
+write 4G 2 64G legacy-image pw UTC
+sed -i 's|^    image: .*$|    image: dockurr/windows|' "$COMPOSE"
+compose_image_pinned && fail "a mutable image reference read as pinned"
+compose_needs_security_migration || fail "an unpinned compose does not force the migration elevation"
+out=$(ensure_compose_image_pinned 2>&1) && fail "a non-root caller re-pinned the compose"
+case $out in *'authorized migration'*) ;; *) fail "the refusal names the elevation" "$out" ;; esac
+cp "$COMPOSE" "$TMPDIR/before-pin"
+rewrite_compose_image || fail "the privileged re-pin failed"
+compose_image_pinned || fail "the re-pin left the compose unpinned"
+diff -q <(grep -v '^    image:' "$TMPDIR/before-pin") <(grep -v '^    image:' "$COMPOSE") >/dev/null ||
+  fail "the re-pin changed more than the image line"
+ensure_compose_image_pinned || fail "an already pinned compose was not accepted"
+# A compose with no image line is refused rather than "repaired".
+sed -i '/^    image:/d' "$COMPOSE"
+rewrite_compose_image 2>/dev/null && fail "a compose without an image line was repaired"
+grep -q 'PASSWORD:' "$COMPOSE" || fail "the refused re-pin damaged the compose"
+pass "bring-up re-pins a compose that predates the pin, and refuses one it cannot"
+
 # Both sources are pinned before a bind; bad symlinks stay untouched.
 reset_case
 mkdir -p "$HOME/.windows"

@@ -17,7 +17,10 @@ PATH="$stub_bin:$PATH"
 
 source "$ROOT/bin/omarchy-subsystem-for-windows" help >/dev/null 2>&1
 
+# Readiness is about polling, not about the compose: the pin migration and the
+# mount boundary are asserted by their own suites.
 assert_mounts_safe() { return 0; }
+ensure_compose_image_pinned() { return 0; }
 sleep() { return 0; }
 
 container_status="stopped"
