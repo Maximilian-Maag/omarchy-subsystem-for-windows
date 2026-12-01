@@ -140,6 +140,20 @@ regular, root-owned file whose ancestors are not group- or world-writable. An
 instance name is a directory, a container name, a Docker project name and a lock
 directory, so it is deliberately narrow: lowercase letters, digits and hyphens.
 
+The container image is pinned to an immutable digest
+(`dockurr/windows:6.06@sha256:…`), never a bare name or a plain tag. The
+container receives `/dev/kvm`, `/dev/net/tun`, `NET_ADMIN` and the guest's
+storage and share mounts, so a tag would let a registry-side change run new code
+with host-facing privileges while every commit here stayed identical. The
+privileged writer refuses to emit a compose whose image carries no digest.
+Updating the pin is a reviewed commit, not a runtime resolution:
+
+```bash
+tools/pin-image-digest.sh 6.07   # resolve the tag, rewrite the single pin line
+git diff bin/omarchy-subsystem-for-windows
+make test
+```
+
 ## Tests
 
 ```bash
@@ -163,7 +177,8 @@ manifest.json                       plugin manifest (kind: bar-widget)
 policy.json                         policy as code, test kinds, mutation floor
 tests/shell/                        shell suites
 tests/mutation.json                 mutation targets and exemptions
-tools/                              run_tests.sh, policy_check.py, mutator.py
+tools/                              run_tests.sh, policy_check.py, mutator.py,
+                                    pin-image-digest.sh
 docs/architecture.md                the invariants and the test that proves each
 ```
 

@@ -72,7 +72,7 @@ prepare_user_mount_sources
 write 4G 2 64G alice s3cret Europe/Copenhagen
 resolve_caller
 [[ -f $COMPOSE ]] || fail "writer produced a compose file"
-grep -q 'image: dockurr/windows' "$COMPOSE" || fail "image is pinned"
+grep -qE 'image: dockurr/windows:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$' "$COMPOSE" || fail "image is pinned to an immutable digest"
 grep -q -- '- NET_ADMIN' "$COMPOSE" || fail "cap_add is pinned"
 grep -q -- "- $EXPECTED_STORAGE:/storage" "$COMPOSE" || fail "storage uses the protected anchor"
 grep -q -- "- $EXPECTED_SHARED:/shared" "$COMPOSE" || fail "shared uses the protected anchor"

@@ -24,6 +24,17 @@ a symlink, a mount point, or outside the expected pair, and removal proves there
 are no bind aliases before deleting anything. `test_windows_vm_compose.sh` and
 `test_windows_vm_mount_boundary.sh` cover the writer and the EUID-0 boundary.
 
+**The container image is immutable.** `IMAGE` is a `repo:tag@sha256:<digest>`
+pin, and the privileged writer refuses to emit a compose for anything else. The
+container gets `/dev/kvm`, `/dev/net/tun`, `NET_ADMIN` and writable guest storage
+and share mounts, so a mutable tag (`dockurr/windows`, `:latest`) would let a
+registry-side change introduce host-facing code while every commit here stayed
+identical. Nothing resolves a tag at install or launch time: a pin update is a
+review step — `tools/pin-image-digest.sh <tag>` resolves the digest, rewrites the
+single line and leaves the diff to be read, tested and committed.
+`tests/shell/test_image_pin.sh` asserts the pin's shape, the writer's refusal,
+and that the tool rewrites exactly the `IMAGE=` line.
+
 ## Instances
 
 **One VM per instance, and every derived path follows the name.** An instance name

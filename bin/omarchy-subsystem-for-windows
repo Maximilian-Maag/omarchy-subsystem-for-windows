@@ -47,7 +47,16 @@ LEGACY_COMPOSE_FILE="$HOME/.config/windows/docker-compose.yml"
 # docker group). Keep a private copy here, 0600 in the caller's config, so the
 # plaintext password never sits in a world-readable file.
 CREDENTIALS_FILE="$HOME/.config/windows/credentials"
-IMAGE="dockurr/windows"
+# The image is pinned to an immutable digest, never a tag alone. This container
+# receives /dev/kvm, /dev/net/tun, NET_ADMIN and writable guest storage and
+# share mounts, so a mutable reference (`dockurr/windows`, `:latest`, any plain
+# tag) would let a registry-side change introduce code with host-facing
+# privileges while every commit here stayed identical. Updating the pin is a
+# review step, not a runtime resolution: `tools/pin-image-digest.sh <tag>`
+# resolves the digest, rewrites this line and prints the diff to read, test and
+# commit. `valid_image` refuses anything without a digest, so the writer fails
+# closed if this line is ever edited back to a tag.
+IMAGE="dockurr/windows:6.06@sha256:16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea"
 CONTAINER="omarchy-windows"
 VM_LOCK_DIR=/run/lock/omarchy-windows-vm
 # Per-instance settings. The default instance's values are the historical
@@ -206,6 +215,13 @@ valid_version() {
 # USB passthrough as vendor:product pairs, comma separated. Validated here and
 # again in the privileged writer, because it lands in the QEMU argument string.
 valid_usb() { [[ -z $1 ]] || [[ $1 =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}(,[0-9a-fA-F]{4}:[0-9a-fA-F]{4})*$ ]]; }
+# The image reference must be immutable. The compose is executed by root with
+# /dev/kvm, /dev/net/tun, NET_ADMIN and the guest's storage and share mounted,
+# so `dockurr/windows` or `:latest` would execute whatever the registry serves
+# at pull time — a code change no commit in this repository records. Only
+# `name[:tag]@sha256:<64 hex>` passes; the constant above is a pin, but the
+# privileged writer re-checks it so a future edit cannot silently un-pin it.
+valid_image() { [[ $1 =~ ^([a-z0-9-]+(\.[a-z0-9-]+)*(:[0-9]{1,5})?/)?[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9._-]{1,128})?@sha256:[0-9a-f]{64}$ ]]; }
 # Hardware acceleration toggles are on/off. Anything else is refused rather than
 # coerced, so a typo cannot silently disable a device the user asked for.
 valid_toggle() { [[ $1 == on || $1 == off ]]; }
@@ -1056,6 +1072,13 @@ __priv_write_compose() {
     esac
   done
 
+  # The image reference is the one compose value that is not caller input, so it
+  # is re-proved here rather than trusted: this writer is the only path by which
+  # it reaches a root-executed compose.
+  valid_image "$IMAGE" || {
+    echo "refusing to write a compose for a mutable image reference: $IMAGE" >&2
+    exit 2
+  }
   valid_ram "$ram" || { echo "invalid RAM: $ram" >&2; exit 2; }
   valid_cores "$cores" || { echo "invalid CPU cores: $cores" >&2; exit 2; }
   valid_disk "$disk" || { echo "invalid disk size: $disk" >&2; exit 2; }
