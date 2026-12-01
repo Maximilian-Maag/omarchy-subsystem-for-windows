@@ -34,6 +34,19 @@
   `/sound` option resolved to the fake backend, so guest audio played and was
   never heard.
 
+### Security
+
+- The Windows image is pinned to an immutable digest
+  (`dockurr/windows:6.06@sha256:…`) instead of the mutable `dockurr/windows`
+  tag. The container runs with `/dev/kvm`, `/dev/net/tun`, `NET_ADMIN` and the
+  guest's storage and share mounted, so a registry-side image change could
+  otherwise introduce code with host-facing privileges without any commit here
+  changing. The privileged writer now refuses a compose whose image carries no
+  digest, a compose written before the pin existed is re-pinned in place the next
+  time the VM starts (Docker recreates the container from the pinned digest; the
+  guest disk and shared folder are untouched), and `tools/pin-image-digest.sh`
+  turns a pin update into a reviewed commit.
+
 ## [0.1.0] - 2026-11-24
 
 ### Added

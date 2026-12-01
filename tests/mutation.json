@@ -19,7 +19,15 @@
       "tests": [
         "bash",
         "-c",
-        "for f in tests/shell/test_windows_vm_instances.sh tests/shell/test_windows_vm_compose.sh tests/shell/test_windows_vm_launch.sh tests/shell/test_windows_vm_readiness.sh tests/shell/test_windows_vm_rdp_probe.sh tests/shell/test_install.sh; do bash \"$f\" >/dev/null || exit 1; done"
+        "for f in tests/shell/test_windows_vm_instances.sh tests/shell/test_windows_vm_compose.sh tests/shell/test_image_pin.sh tests/shell/test_windows_vm_launch.sh tests/shell/test_windows_vm_readiness.sh tests/shell/test_windows_vm_rdp_probe.sh tests/shell/test_install.sh; do bash \"$f\" >/dev/null || exit 1; done"
+      ]
+    },
+    {
+      "path": "tools/pin-image-digest.sh",
+      "lang": "shell",
+      "tests": [
+        "bash",
+        "tests/shell/test_image_pin.sh"
       ]
     }
   ],
