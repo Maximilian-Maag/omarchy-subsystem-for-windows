@@ -446,11 +446,17 @@ Panel {
     askRemoveFor(cursor, String(selected.name))
   }
 
+  // The two presses above are the confirmation, and the panel has no terminal
+  // for the engine's own gum prompt, so it passes --yes and reports the exit.
   function doRemove() {
     if (pendingRemove === "") return
     var name = pendingRemove
     pendingRemove = ""
-    runEngine(["remove", name])
+    notice = "Removing " + name
+    runEngine(["remove", "--yes", name], function (code) {
+      notice = code === 0 ? "Removed " + name : "Could not remove " + name
+      if (code === 0) vm.refresh()
+    })
   }
 
   onOpenedChanged: if (opened) {

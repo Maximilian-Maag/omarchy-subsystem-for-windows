@@ -131,7 +131,8 @@ omarchy-subsystem-for-windows launch work              # start if needed, connec
 omarchy-subsystem-for-windows relaunch work            # stop, then launch again
 omarchy-subsystem-for-windows stop work
 omarchy-subsystem-for-windows status work
-omarchy-subsystem-for-windows remove work
+omarchy-subsystem-for-windows remove work             # ask, then delete it
+omarchy-subsystem-for-windows remove --yes work       # no prompt (the panel's path)
 ```
 
 `launch` starts the VM when it is not running, waits for the RDP port, and opens

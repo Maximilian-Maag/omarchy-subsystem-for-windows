@@ -80,10 +80,20 @@ other press — another row, another key, moving the cursor — drops the questi
 `tests/qml_logic.py` drives the pair and asserts that nothing runs after the first
 press.
 
+**A panel has no terminal, so it never waits on a prompt it cannot answer.** The
+engine's `remove` asked `gum confirm`, which opens `/dev/tty`; under the panel
+that call can only fail, and the failure reads as "cancelled by user" — the whole
+delete appeared dead. The panel therefore passes `--yes` (its two presses are the
+confirmation), and the engine keeps the prompt for a person at a shell. The flag
+is parsed before the instance name and an unknown option is refused, so a typo
+cannot become an instance name. `tests/shell/test_windows_vm_remove.sh` asserts
+both halves against a stub `gum` that fails when called.
+
 **Pointer and keyboard are the same path.** Each control calls the function its
 key calls, so a verb that exists only as a remembered letter is a missing
-control, and `tests/shell/test_bar_widget.sh` checks that the labels are present
-in the panel that ships. A number is reachable both ways too: `-` and `+` step it
+control, and `tests/shell/test_bar_widget.sh` checks that the words are present
+in the panel that ships — as icon tooltips now, since the controls themselves are
+glyphs. A number is reachable both ways too: `-` and `+` step it
 for the pointer, `h`/`l`, Space and digits for the keyboard.
 
 **A save is called saved only when the engine said so.** The submitted draft is
