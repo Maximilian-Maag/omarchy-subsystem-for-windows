@@ -1,17 +1,6 @@
 # Changelog
 
-## [0.2.0] - 2026-11-29
-
-### Added
-
-- A bar widget (`kinds: ["cli", "bar-widget"]`): a "VM" label that carries the
-  number of running instances, and a panel listing every instance the engine
-  reports — Enter launches, `s` stops, `r` asks twice before removing, `n` creates
-  one with the engine's defaults, right-click opens the install wizard in a
-  terminal. The panel reads `instances --json` and nothing else, so a state it
-  shows is a state the engine reported.
-
-## [Unreleased]
+## [0.3.0] - 2026-12-02
 
 ### Fixed
 
@@ -41,6 +30,25 @@
 
 ### Added
 
+- A `.exe` no longer dies at the file manager. `./install.sh` installs
+  `osw-open-exe` and a `.desktop` entry that claims the Windows program types;
+  a double click opens the bar panel, which states what the file is — *"a Windows
+  program; Linux cannot run it, so it runs on a Windows machine"* — and offers
+  the machines. The choice becomes the engine's own `--install <file> --instance
+  <name>`, so the program is copied into the guest's share, started there, and
+  the machine is started first if it was down. Without the widget the handler
+  asks the same question in a terminal, and with no machine it says so instead
+  of doing nothing. `openExe <file>` on the IPC target is the same dialog for a
+  keybinding or a test.
+- `SUPER + ALT + W` opens the panel. `install.sh` writes
+  `~/.config/hypr/osw-bindings.lua`, includes it from `hyprland.lua` once, and
+  `--uninstall` removes both; the entry is marked so a file the user edited is
+  left alone.
+- A monitor on every running row: a pointer way to open a session, which is what
+  `Enter` already did from the keyboard. The running row had stop and restart
+  but no way to get back into the machine.
+- The bar carries the Windows mark and the number of running instances instead
+  of the word `VM`, which is what the bar had room for and what the plugin is.
 - Each row carries its own start, stop and restart controls: a play triangle
   while the machine is stopped, a stop square and a restart arrow while it is
   running, so a control that cannot do anything is never shown. `t` restarts the
@@ -102,6 +110,17 @@
   time the VM starts (Docker recreates the container from the pinned digest; the
   guest disk and shared folder are untouched), and `tools/pin-image-digest.sh`
   turns a pin update into a reviewed commit.
+
+## [0.2.0] - 2026-11-29
+
+### Added
+
+- A bar widget (`kinds: ["cli", "bar-widget"]`): a "VM" label that carries the
+  number of running instances, and a panel listing every instance the engine
+  reports — Enter launches, `s` stops, `r` asks twice before removing, `n` creates
+  one with the engine's defaults, right-click opens the install wizard in a
+  terminal. The panel reads `instances --json` and nothing else, so a state it
+  shows is a state the engine reported.
 
 ## [0.1.0] - 2026-11-24
 

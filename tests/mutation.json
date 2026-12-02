@@ -29,6 +29,14 @@
         "bash",
         "tests/shell/test_image_pin.sh"
       ]
+    },
+    {
+      "path": "bin/osw-open-exe",
+      "lang": "shell",
+      "tests": [
+        "bash",
+        "tests/shell/test_open_exe.sh"
+      ]
     }
   ],
   "exempt": [

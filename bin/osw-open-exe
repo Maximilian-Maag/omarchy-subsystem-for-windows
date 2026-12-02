@@ -1,0 +1,66 @@
+#!/bin/bash
+# Hand a Windows program to a Windows machine.
+#
+# A .exe cannot run on Linux, so a file manager's double click ends here: the
+# bar widget opens with the file's name and asks which machine runs it. Without
+# the widget installed, the same question is asked in a terminal instead of
+# failing silently.
+set -uo pipefail
+
+PLUGIN_ID=maximilian-maag.subsystem-for-windows
+ENGINE=omarchy-subsystem-for-windows
+
+# One exit for "this is not something I can hand over", so the message and the
+# status cannot drift apart.
+refuse() {
+  echo "osw-open-exe: $*" >&2
+  exit 2
+}
+
+file=${1:-}
+[[ -n $file ]] || refuse "usage: osw-open-exe <program.exe>"
+[[ -f $file ]] || refuse "no such file: $file"
+# Absolute, because the widget runs in another process with another cwd.
+file=$(realpath -e -- "$file") || refuse "cannot resolve: ${1}"
+
+# The widget is the interface: it knows which machines exist and can say why the
+# file is not being run here.
+plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$PLUGIN_ID"
+if [[ -d $plugin_dir ]] && command -v omarchy-shell >/dev/null 2>&1; then
+  exec omarchy-shell "$PLUGIN_ID" openExe "$file"
+fi
+
+# No widget. A file manager starts this with no terminal, so open one and ask
+# there rather than printing into a log nobody reads.
+# OSW_OPEN_EXE_TTY marks the re-exec: without it a terminal that itself has no
+# tty would ask for another terminal, for ever.
+if [[ ${OSW_OPEN_EXE_TTY:-0} != 1 && ! -t 0 && ! -t 1 ]] &&
+  command -v omarchy-launch-terminal >/dev/null 2>&1; then
+  OSW_OPEN_EXE_TTY=1 exec omarchy-launch-terminal -- "$0" "$file"
+fi
+
+command -v "$ENGINE" >/dev/null 2>&1 || {
+  echo "osw-open-exe: $ENGINE is not installed. Run ./install.sh in the checkout." >&2
+  exit 2
+}
+
+base=$(basename -- "$file")
+mapfile -t names < <("$ENGINE" instances --json 2>/dev/null | jq -r '.name')
+if ((${#names[@]} == 0)); then
+  echo "osw-open-exe: no Windows machines yet. Create one with: $ENGINE create <name>" >&2
+  exit 1
+fi
+
+if command -v gum >/dev/null 2>&1; then
+  choice=$(printf '%s\n' "${names[@]}" |
+    gum choose --header "$base is a Windows program. Run it on which machine?")
+else
+  printf '%s is a Windows program. Run it on which machine?\n' "$base"
+  select choice in "${names[@]}"; do [[ -n ${choice:-} ]] && break; done
+fi
+[[ -n ${choice:-} ]] || {
+  echo "osw-open-exe: cancelled" >&2
+  exit 1
+}
+
+exec "$ENGINE" --install "$file" --instance "$choice"

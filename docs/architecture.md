@@ -149,6 +149,30 @@ The one decision the harness cannot hold still is the queued listing refresh in
 `Service.qml`: a probe cannot be kept in flight in a synchronous offscreen run,
 so `refreshQueued` is reasoned rather than asserted.
 
+## A double-clicked .exe
+
+**The desktop cannot run it, and the panel says why instead of failing.** The
+`.desktop` entry installed by `install.sh` claims the Windows program types and
+calls `osw-open-exe`, a script rather than the widget, because the widget may not
+be there: the handler asks the panel when its plugin directory exists and
+`omarchy-shell` answers, and otherwise asks the same question with `gum` in a
+terminal. It resolves the path first — the panel is another process with another
+working directory — and it refuses a missing file before anything starts.
+
+**The dialog is a mode of the same panel, not a second window.** `openExe <file>`
+sets the mode, stores the file's base name for display, and the panel renders the
+pick list with the rows' controls hidden: in this mode a row is a button, not a
+machine to manage. The heading and the one body line exist to answer the question
+the file manager raises — *this is a Windows program; Linux cannot run it* — so the
+choice reads as a choice about where, not whether.
+
+**The run is the engine's own `--install`.** `runExe` calls `--install <file>
+--instance <name>`, so the file is copied into that instance's shared folder and
+started inside the guest, and a machine that is down is started first; the panel
+never mounts a disk or reaches into the guest itself. `tests/qml_logic.py` asserts
+the argument list, and `tests/shell/test_open_exe.sh` covers the handler's four
+paths with stubs for `omarchy-shell`, `gum` and the engine.
+
 ## Launch
 
 **A session that connected stops the VM; a session that never connected leaves it

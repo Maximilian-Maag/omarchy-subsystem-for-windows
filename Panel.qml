@@ -51,7 +51,14 @@ Panel {
   //           cursor, digits type a number, Enter saves, Escape discards.
   // create  → the same dialog with a name row; Enter creates.
   property int cursor: 0
-  property string mode: "list"        // list | edit | create
+  property string mode: "list"        // list | edit | create | exe
+  // The program a double-clicked .exe handed to the panel: it is a Windows
+  // program, so the panel asks which machine runs it instead of trying to
+  // execute it here.
+  property string exePath: ""
+  property string exeName: ""
+  readonly property bool inList: mode === "list" || mode === "exe"
+  readonly property bool inDialog: mode === "edit" || mode === "create"
   property int fieldIndex: 0
   property string pendingRemove: ""
   property string editingName: ""
@@ -66,6 +73,8 @@ Panel {
   readonly property string iconStart: String.fromCodePoint(0xF040A)    // md-play
   readonly property string iconStop: String.fromCodePoint(0xF04DB)     // md-stop
   readonly property string iconRestart: String.fromCodePoint(0xF0709)  // md-restart
+  readonly property string iconConnect: String.fromCodePoint(0xF08B9)  // md-remote-desktop
+  readonly property string iconWindows: String.fromCodePoint(0xF05B3)  // md-microsoft-windows
 
   property string nameBuffer: ""
   property string numberBuffer: ""
@@ -220,6 +229,8 @@ Panel {
   // is dropped whole so a discarded draft cannot leak into the next machine.
   function closeDialog() {
     mode = "list"
+    exePath = ""
+    exeName = ""
     fieldIndex = 0
     numberBuffer = ""
     nameEditing = false
@@ -444,6 +455,13 @@ Panel {
     })
   }
 
+  // Connecting to a VM that is already up is the same engine call as starting
+  // one: launch starts it if needed and then opens the session.
+  function connectRow(index) {
+    if (!vm.instances[index]) return
+    startRow(index)
+  }
+
   function stopRow(index) {
     var inst = vm.instances[index]
     if (!inst || String(inst.status) !== "running") return
@@ -469,6 +487,34 @@ Panel {
   function startSelected() {
     if (!selected) return
     startRow(cursor)
+  }
+
+  // ── a Windows program handed over by a double click ────────────────────────
+  function openExe(path) {
+    exePath = String(path || "")
+    if (exePath === "") return
+    var parts = exePath.split("/")
+    exeName = parts[parts.length - 1]
+    mode = "exe"
+    cursor = 0
+    pendingRemove = ""
+    notice = ""
+    vm.refresh()
+  }
+
+  // The engine stages the file in the instance's shared folder and starts it as
+  // the RDP session's alternate shell, so the program opens on that machine and
+  // never on this one.
+  function runExe(index) {
+    var inst = vm.instances[index]
+    if (!inst || exePath === "") return
+    cursor = index
+    notice = "Starting " + exeName + " on " + inst.name
+    runEngine(["--install", exePath, "--instance", String(inst.name)], function (code) {
+      notice = code === 0 ? "" : "Could not run " + exeName + " on " + inst.name
+      if (code === 0) { mode = "list"; if (root.opened) root.close() }
+      vm.refresh()
+    })
   }
 
   function restartSelected() {
@@ -535,6 +581,13 @@ Panel {
     function launch(name: string): string { vm.run(["launch", name]); return "launched" }
     // Open the new-machine dialog from outside, for a keybinding or a script.
     function newMachine(): string { root.open(); root.openCreate(); return "create" }
+    // A .exe the desktop handed over: ask which machine runs it. The argument
+    // comes from the .desktop entry, so it is a path, not an argv list.
+    function openExe(path: string): string {
+      root.open()
+      root.openExe(path)
+      return root.mode === "exe" ? "exe" : "ignored"
+    }
     // What the panel is showing and holding, for a script or a person checking
     // it from outside without reading the screen.
     function state(): string {
@@ -548,13 +601,13 @@ Panel {
   }
 
   // ── Bar button ──────────────────────────────────────────────────────────────
-  // A word, not a glyph: "VM" and the number running is readable with magnification,
-  // and it keeps the same width whether or not anything is up.
+  // The Windows mark, and the number running beside it. The count is the part
+  // that changes state, so it stays a digit; the tooltip carries the words.
   WidgetButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: vm.running > 0 ? "VM " + vm.running : "VM"
+    text: vm.running > 0 ? root.iconWindows + " " + vm.running : root.iconWindows
     fontSize: Style.font.body
     foreground: vm.running > 0 ? root.barForeground : Qt.darker(root.barForeground, 1.6)
     tooltipText: vm.running > 0
@@ -591,12 +644,13 @@ Panel {
       blocked: root.nameEditing && root.nameFocused
 
       onCloseRequested: {
+        if (root.mode === "exe") { root.closeDialog(); root.close(); return }
         if (root.mode !== "list") { root.closeDialog(); return }
         if (root.pendingRemove !== "") { root.pendingRemove = ""; return }
         root.close()
       }
       onMoveRequested: function (dx, dy) {
-        if (root.mode !== "list") {
+        if (!root.inList) {
           if (dy !== 0) root.moveField(dy)
           if (dx !== 0) root.adjust(dx)
           return
@@ -605,23 +659,27 @@ Panel {
         else root.moveCursor(dy)
       }
       // Enter. In a dialog it is the Save/Create button; in the list it is the
-      // launch the row click also does.
-      onReturnRequested: if (root.mode !== "list") root.submit()
+      // launch the row click also does; on a program's machine list it runs it.
+      onReturnRequested: {
+        if (root.mode === "exe") root.runExe(root.cursor)
+        else if (root.mode !== "list") root.submit()
+      }
       // Space, and Enter in the list.
       onActivateRequested: {
-        if (root.mode === "list") root.launchSelected()
+        if (root.mode === "exe") root.runExe(root.cursor)
+        else if (root.mode === "list") root.launchSelected()
         else root.activateField()
       }
       onDeleteRequested: {
         if (root.mode === "list") root.askRemove()
       }
       onTabRequested: function (direction) {
-        if (root.mode === "list") root.switchPanel(direction)
+        if (root.inList) root.switchPanel(direction)
         else root.moveField(direction)
       }
       onTextKey: function (t) {
         if (root.mode !== "list") {
-          root.typeInto(t)
+          if (!root.inList) root.typeInto(t)
           return
         }
         if (root.pendingRemove !== "") {
@@ -644,11 +702,15 @@ Panel {
 
         PanelHero {
           width: column.width - column.padding * 2
-          title: root.mode === "list"
-            ? "Subsystem for Windows"
-            : (root.mode === "edit" ? "Settings — " + root.editingName : "New machine")
+          title: {
+            if (root.mode === "exe") return "Run a Windows program"
+            if (root.mode === "edit") return "Settings — " + root.editingName
+            if (root.mode === "create") return "New machine"
+            return "Subsystem for Windows"
+          }
           meta: {
             if (!vm.installed) return "engine not on PATH"
+            if (root.mode === "exe") return "not a Linux program — pick a machine"
             if (root.mode !== "list") return "Enter saves · Esc cancels"
             if (vm.count === 0) return "no instances"
             return vm.count + (vm.count === 1 ? " instance" : " instances") +
@@ -663,15 +725,31 @@ Panel {
           width: column.width - column.padding * 2
         }
 
+        // Why a Windows program is being handed to a virtual machine at all:
+        // saying so here is the difference between a picker and a mystery.
+        Text {
+          textFormat: Text.PlainText
+          width: column.width - column.padding * 2
+          visible: root.mode === "exe"
+          wrapMode: Text.WordWrap
+          text: root.exeName + " is a Windows program. Linux cannot run it, so it "
+                + "runs on a Windows machine instead. Choose which one:"
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
         // ── the instances ──────────────────────────────────────────────────
         Text {
           textFormat: Text.PlainText
           width: column.width - column.padding * 2
-          visible: root.mode === "list" && vm.count === 0
+          visible: root.inList && vm.count === 0
           wrapMode: Text.WordWrap
           text: !vm.installed
             ? "omarchy-subsystem-for-windows is not on PATH. Run ./install.sh in the checkout."
-            : "No instances yet. New machine creates one."
+            : (root.mode === "exe"
+              ? "No Windows machine to run it on yet. Create one from the panel first."
+              : "No instances yet. New machine creates one.")
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
@@ -680,7 +758,7 @@ Panel {
         Column {
           width: column.width - column.padding * 2
           spacing: Style.space(4)
-          visible: root.mode === "list" && vm.count > 0
+          visible: root.inList && vm.count > 0
 
           Repeater {
             model: vm.instances
@@ -704,7 +782,11 @@ Panel {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: { root.cursor = row.index; root.launchSelected() }
+                onClicked: {
+                  root.cursor = row.index
+                  if (root.mode === "exe") root.runExe(row.index)
+                  else root.launchSelected()
+                }
               }
 
               RowLayout {
@@ -748,7 +830,7 @@ Panel {
                 // that apply are offered: play for a stopped machine, stop and
                 // restart for a running one.
                 PanelActionButton {
-                  visible: !row.running
+                  visible: root.mode === "list" && !row.running
                   iconText: root.iconStart
                   tooltipText: "Start"
                   foreground: root.foreground
@@ -756,7 +838,15 @@ Panel {
                 }
 
                 PanelActionButton {
-                  visible: row.running
+                  visible: root.mode === "list" && row.running
+                  iconText: root.iconConnect
+                  tooltipText: "Connect"
+                  foreground: root.foreground
+                  onClicked: root.connectRow(row.index)
+                }
+
+                PanelActionButton {
+                  visible: root.mode === "list" && row.running
                   iconText: root.iconStop
                   tooltipText: "Stop"
                   foreground: root.foreground
@@ -764,7 +854,7 @@ Panel {
                 }
 
                 PanelActionButton {
-                  visible: row.running
+                  visible: root.mode === "list" && row.running
                   iconText: root.iconRestart
                   tooltipText: "Restart"
                   foreground: root.foreground
@@ -772,6 +862,7 @@ Panel {
                 }
 
                 PanelActionButton {
+                  visible: root.mode === "list"
                   iconText: root.iconEdit
                   tooltipText: "Edit"
                   foreground: root.foreground
@@ -779,6 +870,7 @@ Panel {
                 }
 
                 PanelActionButton {
+                  visible: root.mode === "list"
                   iconText: row.confirming ? root.iconSave : root.iconRemove
                   tooltipText: row.confirming ? "Confirm delete" : "Delete"
                   foreground: row.confirming ? root.urgent : root.dim
@@ -811,11 +903,13 @@ Panel {
         Text {
           textFormat: Text.PlainText
           width: column.width - column.padding * 2
-          visible: root.mode === "list" && vm.count > 0
+          visible: root.inList && vm.count > 0
           wrapMode: Text.WordWrap
           text: root.pendingRemove !== ""
             ? "Remove " + root.pendingRemove + " and its disk? Delete again, or y, confirms; any other key cancels."
-            : "Enter starts · s stops · t restarts · e edits · r removes · n new"
+            : (root.mode === "exe"
+              ? "Enter runs it on that machine · Esc cancels"
+              : "Enter starts · s stops · t restarts · e edits · r removes · n new")
           color: root.pendingRemove !== "" ? root.urgent : root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
@@ -825,7 +919,7 @@ Panel {
         Column {
           width: column.width - column.padding * 2
           spacing: Style.space(4)
-          visible: root.mode !== "list"
+          visible: root.inDialog
 
           Repeater {
             id: fieldRows
@@ -1015,7 +1109,7 @@ Panel {
         Text {
           textFormat: Text.PlainText
           width: column.width - column.padding * 2
-          visible: root.mode !== "list"
+          visible: root.inDialog
           wrapMode: Text.WordWrap
           text: root.nameEditing
             ? "Type the name · Tab for the settings · Enter creates · Esc cancels"

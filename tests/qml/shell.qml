@@ -94,12 +94,36 @@ ShellRoot {
       panel.stopRow(0)
       check("Stop stops a running one", JSON.stringify(panel.lastCommand), '["stop","games"]')
       check("and says it is stopping", panel.notice, "Stopping games")
+      panel.connectRow(0)
+      check("Connect launches the running one", JSON.stringify(panel.lastCommand), '["launch","games"]')
       panel.restartRow(0)
       check("Restart relaunches it", JSON.stringify(panel.lastCommand), '["relaunch","games"]')
       check("and says it is restarting", panel.notice, "Restarting games")
       panel.cursor = 0
       panel.keys.textKey("t", 0)
       check("t restarts the machine under the cursor", JSON.stringify(panel.lastCommand), '["relaunch","games"]')
+
+      console.log("a double-clicked Windows program")
+      panel.openExe("/tmp/Downloads/setup.exe")
+      check("the picker opens", panel.mode, "exe")
+      check("and names the program", panel.exeName, "setup.exe")
+      check("a machine is under the cursor", panel.selected ? panel.selected.name : "-", "games")
+      panel.cursor = 1
+      panel.keys.returnRequested()
+      check("Enter runs it on that machine", JSON.stringify(panel.lastCommand),
+            '["--install","/tmp/Downloads/setup.exe","--instance","work"]')
+      check("and says where it is starting", panel.notice, "Starting setup.exe on work")
+      panel.openExe("/tmp/other.exe")
+      panel.keys.textKey("s", 0)
+      check("letters do not act on the picker", JSON.stringify(panel.lastCommand),
+            '["--install","/tmp/Downloads/setup.exe","--instance","work"]')
+      panel.runExe(0)
+      check("a row starts it too", JSON.stringify(panel.lastCommand),
+            '["--install","/tmp/other.exe","--instance","games"]')
+      panel.keys.closeRequested()
+      check("Esc closes the picker", panel.mode, "list")
+      check("and forgets the file", panel.exePath, "")
+      panel.service.apply(joined(fixture()))
 
       console.log("delete asks twice")
       panel.cursor = 1

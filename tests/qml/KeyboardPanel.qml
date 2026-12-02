@@ -9,6 +9,8 @@ Item {
   required property Item anchorItem
   required property QtObject bar
   property var owner: null
+  // Bound to the panel's `opened`; the stand-in is only the popup, so it has
+  // the property and not the controller behind it.
   property bool open: false
   property bool centerOnBar: false
   property Item focusTarget: null
@@ -17,6 +19,10 @@ Item {
   width: contentWidth
   height: contentHeight
   default property alias contentItem: contentHolder.children
+
+  // qs.Ui's Panel owns opened / open() / close(); this stand-in is only the
+  // popup the panel draws into, so it keeps the `open` property that binds to
+  // it and nothing else.
 
   function fittedContentWidth(width, cap) {
     var desired = Math.max(1, Number(width) || 1)
