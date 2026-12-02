@@ -83,13 +83,33 @@ press.
 **Pointer and keyboard are the same path.** Each control calls the function its
 key calls, so a verb that exists only as a remembered letter is a missing
 control, and `tests/shell/test_bar_widget.sh` checks that the labels are present
-in the panel that ships.
+in the panel that ships. A number is reachable both ways too: `-` and `+` step it
+for the pointer, `h`/`l`, Space and digits for the keyboard.
+
+**A save is called saved only when the engine said so.** The submitted draft is
+held until the process exits; exit 0 closes the dialog, and any other exit puts it
+back with exactly the values that were sent and the engine's stderr still on the
+error line. The panel shows `Saving …` in between, so a refused `config` can never
+read as a saved one.
+
+**A number is committed only when it is legal, and shown while it is not.** Digits
+are displayed as typed, so a value outside the field's range stays visible and is
+refused by Enter rather than silently saving the prefix that happened to parse
+("90" over a 64 GB maximum must not become 9). Backspace edits the digits, and
+the draft never holds a value the engine would reject.
 
 The dialog runs with the panel's own keyboard cursor rather than Qt's focus
 chain: `test_bar_widget_dialogs.sh` -> `tests/qml_logic.py` loads the real
 `Panel.qml` offscreen against stubbed `qs.Ui` and a stub engine on `PATH`, so a
 check that could rewrite a VM is impossible and none of the panel's decisions
-need a compositor.
+need a compositor. The suite emits the panel's key dispatcher signals (j/k, Tab,
+Enter, Space, Escape, a typed letter, Delete), so the handlers behind the keys
+are covered and not only the functions they call; the key-to-signal mapping is
+Omarchy's `PanelKeyCatcher`, not this repository's.
+
+The one decision the harness cannot hold still is the queued listing refresh in
+`Service.qml`: a probe cannot be kept in flight in a synchronous offscreen run,
+so `refreshQueued` is reasoned rather than asserted.
 
 ## Launch
 

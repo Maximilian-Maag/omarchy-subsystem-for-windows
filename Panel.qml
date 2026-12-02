@@ -40,6 +40,10 @@ Panel {
   // be driven against a fixture instead of a host's real VMs.
   readonly property var service: vm
 
+  // The panel's key dispatcher, for the same reason: the suite emits its
+  // signals so the handlers below are covered, not just the functions they call.
+  readonly property var keys: keyCatcher
+
   // ── panel state machine ─────────────────────────────────────────────────────
   // list    → j/k move, Space/Enter launches, s stops, Delete asks twice before
   //           removing, e edits, n starts a new machine.
@@ -64,6 +68,14 @@ Panel {
   // than only handed to the process, so the offscreen suite can assert the
   // exact argument list a button produces without spawning anything.
   property var lastCommand: []
+
+  // What was submitted and not yet answered. The engine's exit code decides
+  // whether the dialog is gone for good or comes back with the draft, so the
+  // panel never claims a save it has not seen succeed.
+  property var pendingDraft: null
+  property var pendingOriginal: null
+  property string pendingName: ""
+  property string pendingMode: ""
 
   readonly property var selected: (vm.instances.length > 0 && cursor >= 0 && cursor < vm.instances.length)
     ? vm.instances[cursor] : null
@@ -175,11 +187,28 @@ Panel {
     numberBuffer = ""
   }
 
+  // The digits typed on the row under the cursor, while they are still being
+  // typed. Other rows have none, so a half-typed number cannot leak into them.
+  function typedDigits(field) {
+    if (!field || field.kind !== "number" || !currentField) return ""
+    return field.key === currentField.key ? numberBuffer : ""
+  }
+
   function fieldText(field) {
     if (!field) return ""
     if (field.kind === "text") return nameBuffer === "" ? "—" : nameBuffer
     if (field.kind === "toggle") return draft[field.key] ? "On" : "Off"
-    return String(draft[field.key]) + (field.unit || "")
+    var typed = typedDigits(field)
+    return (typed !== "" ? typed : String(draft[field.key])) + (field.unit || "")
+  }
+
+  // "90" typed into a field that stops at 64 is shown as 90 and refused, not
+  // quietly saved as the 9 the first digit happened to produce.
+  function invalidNumber() {
+    var field = currentField
+    if (!field || field.kind !== "number" || numberBuffer === "") return false
+    var value = parseInt(numberBuffer, 10)
+    return !(value >= field.min && value <= field.max)
   }
 
   function adjust(dir) {
@@ -218,17 +247,20 @@ Panel {
       return
     }
     if (field.kind !== "number") return
-    if (!/^[0-9]$/.test(text)) return
-    var next = (numberBuffer + text).substring(0, 5)
-    var value = parseInt(next, 10)
-    if (value < field.min || value > field.max) {
-      // A digit that would only ever be a prefix of the wanted number still has
-      // to be remembered ("1" before "16"), so keep the buffer and wait.
-      if (next.length < 3) { numberBuffer = next; return }
+    if (text === "\b") {
+      // Backspace edits what is on screen. A prefix that is still below the
+      // minimum ("1" of a wanted "16") leaves the applied value alone.
+      numberBuffer = numberBuffer.substring(0, numberBuffer.length - 1)
+      var back = parseInt(numberBuffer, 10)
+      if (!isNaN(back) && back >= field.min && back <= field.max) setDraft(field.key, back)
       return
     }
-    numberBuffer = next
-    setDraft(field.key, value)
+    if (!/^[0-9]$/.test(text)) return
+    // The digits are shown as typed and applied only once they are a legal
+    // value, so "1" then "6" becomes 16 and "90" stays visible as a mistake.
+    numberBuffer = (numberBuffer + text).substring(0, 5)
+    var value = parseInt(numberBuffer, 10)
+    if (value >= field.min && value <= field.max) setDraft(field.key, value)
   }
 
   // ── commands ───────────────────────────────────────────────────────────────
@@ -264,12 +296,17 @@ Panel {
     return args
   }
 
-  function runEngine(args) {
+  function runEngine(args, onDone) {
     lastCommand = args
-    vm.run(args)
+    vm.run(args, onDone)
   }
 
   function submit() {
+    var field = currentField
+    if (invalidNumber()) {
+      notice = field.label + ": " + field.min + "-" + field.max + (field.unit || "")
+      return
+    }
     if (mode === "create") {
       var name = nameBuffer.trim()
       if (!validName(name)) {
@@ -278,19 +315,54 @@ Panel {
       }
       // Built before the dialog drops its draft; the name is already captured.
       var args = createArgs(name)
+      rememberPending(name, "create")
       closeDialog()
-      runEngine(args)
+      notice = "Creating " + name
+      runEngine(args, function (code) { root.finishPending(code) })
       return
     }
     if (mode !== "edit") return
-    var args = configArgs()
-    if (args.length === 2) {
+    var call = configArgs()
+    if (call.length === 2) {
       notice = "No change to save"
       return
     }
+    rememberPending(editingName, "edit")
     closeDialog()
-    notice = "Saved; restart to apply"
-    runEngine(args)
+    notice = "Saving " + pendingName
+    runEngine(call, function (code) { root.finishPending(code) })
+  }
+
+  // The draft in flight, so a refusal can hand it back instead of losing it.
+  function rememberPending(name, what) {
+    pendingName = name
+    pendingMode = what
+    pendingDraft = draft
+    pendingOriginal = original
+  }
+
+  // The engine answered. Exit 0 is the only thing that closes a save for good;
+  // anything else puts the submitted dialog back with the engine's own message
+  // still on the error line.
+  function finishPending(code) {
+    if (pendingMode === "") return
+    var created = pendingMode === "create"
+    if (code === 0) {
+      notice = created ? "Created " + pendingName : "Saved; restart to apply"
+    } else {
+      mode = pendingMode
+      editingName = created ? "" : pendingName
+      nameBuffer = created ? pendingName : ""
+      draft = pendingDraft
+      original = pendingOriginal
+      fieldIndex = 0
+      numberBuffer = ""
+      notice = created ? "Not created" : "Not saved"
+    }
+    pendingDraft = null
+    pendingOriginal = null
+    pendingName = ""
+    pendingMode = ""
   }
 
   // ── list actions ───────────────────────────────────────────────────────────
@@ -603,7 +675,7 @@ Panel {
           visible: root.mode === "list" && vm.count > 0
           wrapMode: Text.WordWrap
           text: root.pendingRemove !== ""
-            ? "Remove " + root.pendingRemove + " and its disk? y or r confirms, any other key cancels."
+            ? "Remove " + root.pendingRemove + " and its disk? Delete again, or y, confirms; any other key cancels."
             : "Enter launches · s stops · e edits · r removes · n creates"
           color: root.pendingRemove !== "" ? root.urgent : root.dim
           font.family: root.fontFamily
@@ -632,6 +704,8 @@ Panel {
               color: current ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
                              : "transparent"
 
+              // Selecting a row changes nothing; only the controls do, so a
+              // click that lands on RAM cannot silently add a gigabyte.
               MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
@@ -639,7 +713,6 @@ Panel {
                 onClicked: {
                   root.fieldIndex = field.index
                   root.numberBuffer = ""
-                  root.activateField()
                 }
               }
 
@@ -665,10 +738,67 @@ Panel {
 
                 Text {
                   textFormat: Text.PlainText
+                  visible: field.modelData.kind === "text"
                   text: root.fieldText(field.modelData)
                   color: field.current ? root.foreground : root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.body
+                }
+
+                // A switch is its own button: one press, either direction, by
+                // pointer as well as by Space.
+                Button {
+                  visible: field.modelData.kind === "toggle"
+                  text: root.fieldText(field.modelData)
+                  fontSize: Style.font.caption
+                  fontFamily: root.fontFamily
+                  foreground: field.current ? root.foreground : root.dim
+                  horizontalPadding: Style.space(8)
+                  verticalPadding: Style.space(2)
+                  onClicked: {
+                    root.fieldIndex = field.index
+                    root.numberBuffer = ""
+                    root.activateField()
+                  }
+                }
+
+                // Steppers, so the pointer can go down as well as up; the value
+                // between them is what is on screen, including digits mid-entry.
+                Button {
+                  visible: field.modelData.kind === "number" || field.modelData.kind === "choice"
+                  text: "-"
+                  fontSize: Style.font.caption
+                  fontFamily: root.fontFamily
+                  foreground: root.foreground
+                  horizontalPadding: Style.space(8)
+                  verticalPadding: Style.space(2)
+                  onClicked: {
+                    root.fieldIndex = field.index
+                    root.adjust(-1)
+                  }
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  visible: field.modelData.kind === "number" || field.modelData.kind === "choice"
+                  text: root.fieldText(field.modelData)
+                  color: field.current ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                }
+
+                Button {
+                  visible: field.modelData.kind === "number" || field.modelData.kind === "choice"
+                  text: "+"
+                  fontSize: Style.font.caption
+                  fontFamily: root.fontFamily
+                  foreground: root.foreground
+                  horizontalPadding: Style.space(8)
+                  verticalPadding: Style.space(2)
+                  onClicked: {
+                    root.fieldIndex = field.index
+                    root.adjust(1)
+                  }
                 }
               }
             }

@@ -22,7 +22,11 @@
   GPU and sound for an existing one, because disk size and version are read only
   when the disk is created. A save sends only what changed through the engine's
   own `config <name> KEY=VALUE`, and a create through `create <name> …`, so the
-  panel remains a front end and never writes a setting itself.
+  panel remains a front end and never writes a setting itself. The panel says
+  `Saving …` until the engine exits and reopens the dialog with the submitted
+  draft when it refuses, so a failed write never reads as a saved one; numbers
+  have `-`/`+` controls for the pointer, and a typed value outside the range is
+  shown and refused instead of saving the last legal prefix.
 - `tests/qml_logic.py` drives the real `Panel.qml` offscreen with stubbed
   `qs.Ui` and a stub engine on `PATH`: the cursor, both dialogs, the exact
   argument list every control produces and the delete that must be asked for

@@ -3,11 +3,15 @@ import QtQuick
 
 // Drives the bar widget's own decisions without a compositor: which row a key
 // reaches, what Edit and New machine put in the dialog, the exact argument list
-// each button hands the engine, and the delete that has to be asked for twice.
-// None of that needs pixels, and all of it is wrong silently.
+// each button hands the engine, the delete that has to be asked for twice, and
+// that a save is only called saved once the engine said so.
+//
+// Keys go through the panel's real dispatcher (PanelKeyCatcher) as signal
+// emissions, so the handler wiring is covered and not just the functions it
+// calls. The key-to-signal mapping itself is Omarchy's code.
 //
 // The engine on PATH is a stub (see tests/qml_logic.py), so a stray spawn here
-// records an argument list instead of touching a real VM.
+// records nothing instead of touching a real VM.
 ShellRoot {
   Item {
     id: harness
@@ -54,18 +58,35 @@ ShellRoot {
       check("both machines are listed", panel.service.count, 2)
       check("the running one is counted", panel.service.running, 1)
       check("the cursor starts on the first", panel.selected ? panel.selected.name : "-", "games")
-      panel.moveCursor(1)
+
+      console.log("the keys reach the panel")
+      panel.keys.moveRequested(0, 1)
       check("j reaches the next machine", panel.selected.name, "work")
-      panel.moveCursor(1)
+      panel.keys.moveRequested(0, 1)
       check("the cursor wraps", panel.selected.name, "games")
+      panel.keys.tabRequested(1)
+      check("Tab stays in the list without a sibling panel", panel.mode, "list")
+      panel.keys.textKey("e", 0)
+      check("e opens the edit dialog", panel.mode, "edit")
+      check("on the machine under the cursor", panel.editingName, "games")
+      panel.keys.closeRequested()
+      check("Esc is a cancel", panel.mode, "list")
+      panel.keys.textKey("n", 0)
+      check("n opens the new machine dialog", panel.mode, "create")
+      panel.keys.closeRequested()
+      check("Esc leaves it too", panel.mode, "list")
 
       console.log("delete asks twice")
       panel.cursor = 1
       panel.askRemove()
       check("the first press only asks", panel.pendingRemove, "work")
       check("and runs nothing", JSON.stringify(panel.lastCommand), "[]")
-      panel.doRemove()
-      check("the second press removes it", JSON.stringify(panel.lastCommand), '["remove","work"]')
+      panel.keys.textKey("q", 0)
+      check("any other key cancels the question", panel.pendingRemove, "")
+      panel.keys.deleteRequested()
+      check("Delete asks again", panel.pendingRemove, "work")
+      panel.keys.textKey("y", 0)
+      check("y removes it", JSON.stringify(panel.lastCommand), '["remove","work"]')
       check("and forgets the question", panel.pendingRemove, "")
       panel.askRemoveFor(0, "games")
       check("a row's Delete asks too", panel.pendingRemove, "games")
@@ -73,7 +94,7 @@ ShellRoot {
       check("a second press on the same row deletes it", JSON.stringify(panel.lastCommand), '["remove","games"]')
 
       console.log("edit dialog")
-      panel.cursor = 0
+      panel.cursor = 1
       panel.openEditFor(1)
       check("Edit opens the dialog for that row", panel.mode, "edit")
       check("on that machine", panel.editingName, "work")
@@ -84,34 +105,65 @@ ShellRoot {
       check("the first field is under the cursor", panel.currentField.key, "ram")
       check("values are shown with their unit", panel.fieldText(panel.currentField), "8G")
 
-      panel.activateField()
+      panel.keys.activateRequested()
       check("Space steps the value", panel.draft.ram, 10)
       check("only the change is sent", JSON.stringify(panel.configArgs()),
             '["config","work","ram=10G"]')
+      panel.adjust(-1)
+      check("the pointer's minus steps back", panel.draft.ram, 8)
 
       console.log("typing a number")
       panel.typeInto("1")
-      check("a prefix waits for the rest", panel.draft.ram, 10)
+      check("a prefix is displayed, not applied", panel.fieldText(panel.currentField), "1G")
+      check("and the draft keeps the old value", panel.draft.ram, 8)
       panel.typeInto("6")
-      check("the digits replace the value", panel.draft.ram, 16)
-      panel.moveField(3)
+      check("the digits apply once they are legal", panel.draft.ram, 16)
+      panel.typeInto("0")
+      check("an illegal number stays on screen", panel.fieldText(panel.currentField), "160G")
+      check("and is marked invalid", panel.invalidNumber(), true)
+      panel.submit()
+      check("Enter refuses it", JSON.stringify(panel.lastCommand), '["remove","games"]')
+      check("and names the range", panel.notice, "RAM: 2-64G")
+      panel.typeInto("\b")
+      check("backspace corrects it", panel.fieldText(panel.currentField), "16G")
+      check("no longer invalid", panel.invalidNumber(), false)
+
+      panel.keys.moveRequested(0, 1)
+      panel.keys.moveRequested(0, 1)
+      panel.keys.moveRequested(0, 1)
       check("j reaches GPU", panel.currentField.key, "gpu")
       check("a switch reads as a word", panel.fieldText(panel.currentField), "On")
-      panel.adjust(-1)
+      panel.keys.moveRequested(-1, 0)
       check("h turns it off", panel.draft.gpu, false)
 
-      console.log("saving")
-      panel.submit()
+      console.log("saving waits for the engine")
+      panel.keys.returnRequested()
       check("Save sends only what changed", JSON.stringify(panel.lastCommand),
             '["config","work","ram=16G","gpu=off"]')
-      check("the dialog closes", panel.mode, "list")
-      check("and says what is left to do", panel.notice, "Saved; restart to apply")
+      check("and says it is still saving", panel.notice, "Saving work")
+      check("the dialog is closed while it runs", panel.mode, "list")
+      panel.finishPending(0)
+      check("a confirmed save says so", panel.notice, "Saved; restart to apply")
+      check("and the draft it sent is forgotten", panel.pendingMode, "")
+
+      console.log("a save the engine refuses")
+      panel.openEdit()
+      panel.fieldIndex = 0
+      panel.adjust(1)
+      panel.submit()
+      check("the refused change was sent", JSON.stringify(panel.lastCommand),
+            '["config","work","ram=10G"]')
+      panel.finishPending(1)
+      check("the dialog comes back", panel.mode, "edit")
+      check("with the draft that was refused", panel.draft.ram, 10)
+      check("and says it was not saved", panel.notice, "Not saved")
+      panel.closeDialog()
 
       console.log("saving nothing")
       panel.openEdit()
       panel.submit()
       check("an unchanged draft is not a command", JSON.stringify(panel.lastCommand),
-            '["config","work","ram=16G","gpu=off"]')
+            '["config","work","ram=10G"]')
       check("it says so", panel.notice, "No change to save")
       check("and keeps the dialog open", panel.mode, "edit")
       panel.closeDialog()
@@ -146,6 +198,9 @@ ShellRoot {
       panel.submit()
       check("Create sends every chosen setting", JSON.stringify(panel.lastCommand),
             '["create","work","--version","11l","--ram","4G","--cores","2","--disk","64G","--no-internet","--no-gpu","--no-audio"]')
+      check("and waits for the engine", panel.notice, "Creating work")
+      panel.finishPending(0)
+      check("the confirmed create says so", panel.notice, "Created work")
       check("the dialog closes", panel.mode, "list")
 
       console.log("a name the engine would refuse")

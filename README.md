@@ -76,7 +76,14 @@ Esc         cancel
 ```
 
 A save sends only the settings that changed, as `config <name> KEY=VALUE`; a
-changed setting takes effect when the machine is restarted.
+changed setting takes effect when the machine is restarted. The dialog says
+`Saving …` until the engine answers, and a refusal brings the dialog back with
+the draft it sent and the engine's own message, instead of reporting a save it
+did not get.
+
+Each number has `-` and `+` controls for the pointer, and digits typed on the
+focused row are shown as typed: `90` in a field that stops at 64 stays on screen
+and Enter refuses it, rather than saving the `9` the first digit happened to be.
 
 The panel is built from `instances --json`, so nothing it shows is guessed. Put it
 somewhere else in the bar with `omarchy bar move

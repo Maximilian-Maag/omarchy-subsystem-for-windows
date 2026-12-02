@@ -24,7 +24,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = Path(os.environ.get("OMARCHY_SHELL", "/usr/share/omarchy/shell"))
 
-if shutil.which("quickshell") is None:
+# Resolved to an absolute path: the child runs with a PATH that deliberately
+# lacks the engine's install directory, so a bare name would not be found here.
+QUICKSHELL = shutil.which("quickshell")
+if QUICKSHELL is None:
     print("skip: quickshell is not installed")
     raise SystemExit(0)
 if not (SHELL / "Ui").is_dir():
@@ -72,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix="osw-qml-") as directory:
 
     # Read until the harness prints its tally ("ALL OK" or "N FAILED"), then stop
     # it, rather than waiting out the whole allowance on every run.
-    shell = subprocess.Popen(["quickshell", "-p", str(harness)], stdout=subprocess.PIPE,
+    shell = subprocess.Popen([QUICKSHELL, "-p", str(harness)], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, env=env)
     timer = threading.Timer(60, shell.kill)
     timer.start()
