@@ -41,6 +41,14 @@
 
 ### Added
 
+- Each row carries its own start, stop and restart controls: a play triangle
+  while the machine is stopped, a stop square and a restart arrow while it is
+  running, so a control that cannot do anything is never shown. `t` restarts the
+  machine under the cursor, next to `Enter` (start) and `s` (stop). Start is the
+  engine's `launch`, so it connects over RDP as `Enter` always did; restart is
+  `relaunch`, stop is `stop`, and each reports `Stopping …` / `Could not stop …`
+  rather than failing quietly. `tests/qml_logic.py` asserts the argv of all
+  three and that a stopped machine offers no stop.
 - `state` on the panel's IPC target returns what it is showing and holding as
   JSON, and `newMachine` opens the new-machine dialog, so a keybinding or a bug
   report does not need the screen.

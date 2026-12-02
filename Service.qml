@@ -42,7 +42,10 @@ Item {
 
   function apply(raw) {
     var text = String(raw || "").trim()
-    if (text === "" || text === "NOT_INSTALLED") {
+    // An empty listing is a working engine with no VMs; only the probe's own
+    // marker means the engine is missing. Collapsing the two told a user with
+    // zero machines to install a command that was already installed.
+    if (text === "NOT_INSTALLED") {
       root.installed = false
       root.instances = []
       return

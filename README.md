@@ -50,12 +50,15 @@ are not touched: `omarchy-subsystem-for-windows remove <name>` disposes of one.
 
 With the plugin enabled, the bar carries a `VM` label — `VM 1` while one instance
 is up — and clicking it opens the panel. Every machine in the list carries a
-pencil and a bin (the words `Edit` and `Delete` are their tooltips), and the
-panel has a `+` for a new machine. The same things work from the keyboard:
+pencil and a bin (the words `Edit` and `Delete` are their tooltips), plus a
+play triangle while it is stopped or a stop square and a restart arrow while it
+is running; the panel has a `+` for a new machine. The same things work from the
+keyboard:
 
 ```
-Enter / l   launch the selected instance over RDP
+Enter / l   start the selected instance and connect over RDP
 s           stop it
+t           restart it (stop, then start and connect again)
 e           edit its settings
 Delete / r  remove it and its disk (asks a second time)
 n           start a new machine

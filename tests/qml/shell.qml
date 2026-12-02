@@ -76,11 +76,37 @@ ShellRoot {
       panel.keys.closeRequested()
       check("Esc leaves it too", panel.mode, "list")
 
+      console.log("an empty listing")
+      panel.service.apply("")
+      check("a working engine with no VMs is installed", panel.service.installed, true)
+      check("and lists nothing", panel.service.count, 0)
+      panel.service.apply("NOT_INSTALLED")
+      check("the probe's marker is what means missing", panel.service.installed, false)
+      panel.service.apply(joined(fixture()))
+
+      console.log("start, stop and restart")
+      panel.cursor = 1
+      var before = JSON.stringify(panel.lastCommand)
+      panel.stopRow(1)
+      check("Stop does nothing to a stopped machine", JSON.stringify(panel.lastCommand), before)
+      panel.startRow(1)
+      check("Start launches that machine", JSON.stringify(panel.lastCommand), '["launch","work"]')
+      panel.stopRow(0)
+      check("Stop stops a running one", JSON.stringify(panel.lastCommand), '["stop","games"]')
+      check("and says it is stopping", panel.notice, "Stopping games")
+      panel.restartRow(0)
+      check("Restart relaunches it", JSON.stringify(panel.lastCommand), '["relaunch","games"]')
+      check("and says it is restarting", panel.notice, "Restarting games")
+      panel.cursor = 0
+      panel.keys.textKey("t", 0)
+      check("t restarts the machine under the cursor", JSON.stringify(panel.lastCommand), '["relaunch","games"]')
+
       console.log("delete asks twice")
       panel.cursor = 1
+      var idle = JSON.stringify(panel.lastCommand)
       panel.askRemove()
       check("the first press only asks", panel.pendingRemove, "work")
-      check("and runs nothing", JSON.stringify(panel.lastCommand), "[]")
+      check("and runs nothing", JSON.stringify(panel.lastCommand), idle)
       panel.keys.textKey("q", 0)
       check("any other key cancels the question", panel.pendingRemove, "")
       panel.keys.deleteRequested()

@@ -45,8 +45,8 @@ Panel {
   readonly property var keys: keyCatcher
 
   // ── panel state machine ─────────────────────────────────────────────────────
-  // list    → j/k move, Space/Enter launches, s stops, Delete asks twice before
-  //           removing, e edits, n starts a new machine.
+  // list    → j/k move, Space/Enter starts, s stops, t restarts, Delete asks
+  //           twice before removing, e edits, n starts a new machine.
   // edit    → the selected instance's draft; Space changes the field under the
   //           cursor, digits type a number, Enter saves, Escape discards.
   // create  → the same dialog with a name row; Enter creates.
@@ -63,6 +63,9 @@ Panel {
   readonly property string iconAdd: String.fromCodePoint(0xF0415)      // md-plus
   readonly property string iconSave: String.fromCodePoint(0xF012C)     // md-check
   readonly property string iconCancel: String.fromCodePoint(0xF0156)   // md-close
+  readonly property string iconStart: String.fromCodePoint(0xF040A)    // md-play
+  readonly property string iconStop: String.fromCodePoint(0xF04DB)     // md-stop
+  readonly property string iconRestart: String.fromCodePoint(0xF0709)  // md-restart
 
   property string nameBuffer: ""
   property string numberBuffer: ""
@@ -427,6 +430,52 @@ Panel {
     runEngine(["launch", String(selected.name)])
   }
 
+  // The row controls and the keys go through the same three calls, so a column
+  // of icons cannot drift from what `s` and `t` do.
+  function startRow(index) {
+    var inst = vm.instances[index]
+    if (!inst) return
+    cursor = index
+    // No notice: the launch stays alive for the whole RDP session, so anything
+    // written here would sit on screen until the window closes.
+    runEngine(["launch", String(inst.name)], function (code) {
+      if (code !== 0) notice = "Could not start " + inst.name
+      vm.refresh()
+    })
+  }
+
+  function stopRow(index) {
+    var inst = vm.instances[index]
+    if (!inst || String(inst.status) !== "running") return
+    cursor = index
+    notice = "Stopping " + inst.name
+    runEngine(["stop", String(inst.name)], function (code) {
+      notice = code === 0 ? "Stopped " + inst.name : "Could not stop " + inst.name
+      vm.refresh()
+    })
+  }
+
+  function restartRow(index) {
+    var inst = vm.instances[index]
+    if (!inst) return
+    cursor = index
+    notice = "Restarting " + inst.name
+    runEngine(["relaunch", String(inst.name)], function (code) {
+      notice = code === 0 ? "" : "Could not restart " + inst.name
+      vm.refresh()
+    })
+  }
+
+  function startSelected() {
+    if (!selected) return
+    startRow(cursor)
+  }
+
+  function restartSelected() {
+    if (!selected) return
+    restartRow(cursor)
+  }
+
   function stopSelected() {
     if (!selected) return
     if (selected.status !== "running") return
@@ -581,6 +630,7 @@ Panel {
           return
         }
         if (t === "s" || t === "S") root.stopSelected()
+        else if (t === "t" || t === "T") root.restartSelected()
         else if (t === "r" || t === "R" || t === "x" || t === "X") root.askRemove()
         else if (t === "e" || t === "E") root.openEdit()
         else if (t === "n" || t === "N") root.openCreate()
@@ -694,7 +744,33 @@ Panel {
                 }
 
                 // Icons, because a row is read at a glance; the word is the
-                // tooltip, and the keys stay where they were.
+                // tooltip, and the keys stay where they were. Only the states
+                // that apply are offered: play for a stopped machine, stop and
+                // restart for a running one.
+                PanelActionButton {
+                  visible: !row.running
+                  iconText: root.iconStart
+                  tooltipText: "Start"
+                  foreground: root.foreground
+                  onClicked: root.startRow(row.index)
+                }
+
+                PanelActionButton {
+                  visible: row.running
+                  iconText: root.iconStop
+                  tooltipText: "Stop"
+                  foreground: root.foreground
+                  onClicked: root.stopRow(row.index)
+                }
+
+                PanelActionButton {
+                  visible: row.running
+                  iconText: root.iconRestart
+                  tooltipText: "Restart"
+                  foreground: root.foreground
+                  onClicked: root.restartRow(row.index)
+                }
+
                 PanelActionButton {
                   iconText: root.iconEdit
                   tooltipText: "Edit"
@@ -739,7 +815,7 @@ Panel {
           wrapMode: Text.WordWrap
           text: root.pendingRemove !== ""
             ? "Remove " + root.pendingRemove + " and its disk? Delete again, or y, confirms; any other key cancels."
-            : "Enter launches · s stops · e edits · r removes · n creates"
+            : "Enter starts · s stops · t restarts · e edits · r removes · n new"
           color: root.pendingRemove !== "" ? root.urgent : root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
