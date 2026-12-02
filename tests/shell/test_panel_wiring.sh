@@ -73,3 +73,15 @@ grep -qF 'if (buttonCode === Qt.RightButton)' "$PANEL" ||
   fail "the bar button ignores the right button"
 grep -qF 'root.toggle()' "$PANEL" || fail "the bar button does not open the panel"
 pass "the bar button opens on a press and offers the wizard on a right press"
+
+# A privileged action waits in pkexec for an authorization prompt. If the panel
+# shows nothing while it waits, and refuses a second press silently, every
+# control looks dead — which is exactly how a missing polkit agent presents.
+grep -qF 'if (vm.busy) {' "$PANEL" || fail "a second command is not checked for a running one"
+grep -qF 'Waiting for ' "$PANEL" || fail "a refused press does not say why"
+grep -qF 'property string progress' "$ROOT/Service.qml" || fail "no progress line is kept"
+grep -qF 'SplitParser' "$ROOT/Service.qml" ||
+  fail "the engine's output is only read when it exits, so a wait is silent"
+grep -qF 'vm.busy && vm.progress !== ""' "$PANEL" ||
+  fail "the progress line is never shown"
+pass "a privileged wait says what it is waiting for"

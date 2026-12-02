@@ -356,9 +356,17 @@ Panel {
     return args
   }
 
+  // One command at a time. The engine's privileged half waits in pkexec for an
+  // authorization prompt, and a second command started meanwhile would replace
+  // the first one's command while its process is still alive — the second press
+  // would then look like nothing at all. Say whose turn it is instead.
   function runEngine(args, onDone) {
+    if (vm.busy) {
+      notice = "Waiting for " + (vm.progress !== "" ? vm.progress : lastCommand.join(" "))
+      return false
+    }
     lastCommand = args
-    vm.run(args, onDone)
+    return vm.run(args, onDone)
   }
 
   function submit() {
@@ -1110,14 +1118,16 @@ Panel {
         }
 
         // What the last attempt said — a refused name, an unchanged draft, a
-        // save that needs a restart. It belongs to the dialog as much as to the
-        // list, so it is shown in both.
+        // save that needs a restart — or, while a command runs, the engine's own
+        // last line ("this may prompt for authorization"). A privileged action
+        // that is waiting for a prompt has to say so somewhere, or the panel
+        // looks dead for as long as the wait lasts.
         Text {
           textFormat: Text.PlainText
           width: column.width - column.padding * 2
-          visible: root.notice !== ""
+          visible: root.notice !== "" || (vm.busy && vm.progress !== "")
           wrapMode: Text.WordWrap
-          text: root.notice
+          text: vm.busy && vm.progress !== "" ? vm.progress : root.notice
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
