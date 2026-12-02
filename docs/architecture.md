@@ -57,6 +57,40 @@ paths and ports, and the read-only listing.
 privileged writer. `test_windows_vm_instances.sh` rejects dots, slashes, uppercase
 and leading or trailing hyphens.
 
+## The panel's dialogs
+
+**The panel never holds a setting of its own.** Edit and New machine open one
+dialog, and every value it offers ends up in the engine's own argument list: a
+save is `config <name> KEY=VALUE` with only the fields that changed, a create is
+`create <name> --version … --ram … --cores … --disk … [--no-internet] --gpu|--no-gpu
+--audio|--no-audio`. A setting the panel wrote into an instance itself would be a
+second source of truth beside the compose that root writes, so `configArgs()` and
+`createArgs()` are the only producers of an argument list and `tests/qml_logic.py`
+asserts them verbatim.
+
+**Only what takes effect on the instance is offered.** The Windows version and
+the disk size are read when the guest disk is created, so they belong to the New
+machine dialog; offering them for an instance that already has a disk would
+promise a change that never happens. That is why the edit dialog carries RAM,
+cores, internet, GPU and sound and nothing else.
+
+**Delete asks twice, and only the same machine answers the question.** The first
+press records the name, a second press on that same control removes it, and any
+other press — another row, another key, moving the cursor — drops the question.
+`tests/qml_logic.py` drives the pair and asserts that nothing runs after the first
+press.
+
+**Pointer and keyboard are the same path.** Each control calls the function its
+key calls, so a verb that exists only as a remembered letter is a missing
+control, and `tests/shell/test_bar_widget.sh` checks that the labels are present
+in the panel that ships.
+
+The dialog runs with the panel's own keyboard cursor rather than Qt's focus
+chain: `test_bar_widget_dialogs.sh` -> `tests/qml_logic.py` loads the real
+`Panel.qml` offscreen against stubbed `qs.Ui` and a stub engine on `PATH`, so a
+check that could rewrite a VM is impossible and none of the panel's decisions
+need a compositor.
+
 ## Launch
 
 **A session that connected stops the VM; a session that never connected leaves it

@@ -9,10 +9,17 @@ import qs.Ui
 //
 // It shows one short label rather than a picture of a window: what matters at a
 // glance is whether a VM is up, and a word can be read with magnification where a
-// glyph has to be recognised. The panel lists the instances the engine reports and
-// drives launch / stop / remove; anything that needs an argument the panel cannot
-// ask for politely (a version, RAM, ports) is left to the wizard in a terminal,
-// which is a sentence and not a form.
+// glyph has to be recognised. The panel lists the instances the engine reports
+// and gives each row its own Edit and Delete control, plus one New machine
+// button. Edit and New both open the same settings dialog; it is the only place
+// the panel asks for a value, and it hands the result to the engine's own
+// `config` / `create` verbs rather than writing a setting itself.
+//
+// The dialog holds only what takes effect on an instance that already exists:
+// RAM, cores, internet, GPU and sound. Disk size and the Windows version are
+// read when the disk is created, so offering them for an existing machine would
+// advertise a change that never arrives; they are part of the New machine
+// dialog and nothing else.
 Panel {
   id: root
   moduleName: "maximilian-maag.subsystem-for-windows"
@@ -29,17 +36,264 @@ Panel {
 
   Service { id: vm }
 
+  // The listing the panel renders, reachable from a harness so its decisions can
+  // be driven against a fixture instead of a host's real VMs.
+  readonly property var service: vm
+
   // ── panel state machine ─────────────────────────────────────────────────────
-  // list → move with j/k, Enter launches, s stops, r asks twice before removing,
-  // n types a name for a new instance with the engine's defaults.
+  // list    → j/k move, Space/Enter launches, s stops, Delete asks twice before
+  //           removing, e edits, n starts a new machine.
+  // edit    → the selected instance's draft; Space changes the field under the
+  //           cursor, digits type a number, Enter saves, Escape discards.
+  // create  → the same dialog with a name row; Enter creates.
   property int cursor: 0
-  property string mode: "list"        // list | create
-  property string nameBuffer: ""
+  property string mode: "list"        // list | edit | create
+  property int fieldIndex: 0
   property string pendingRemove: ""
+  property string editingName: ""
+  property string nameBuffer: ""
+  property string numberBuffer: ""
+  property string notice: ""
+
+  // The dialog's working copy and the values it opened with, so Save can send
+  // only what actually changed and Cancel can drop the rest.
+  property var draft: defaultSettings()
+  property var original: defaultSettings()
+
+  // The last command the panel asked the engine to run. Kept as state rather
+  // than only handed to the process, so the offscreen suite can assert the
+  // exact argument list a button produces without spawning anything.
+  property var lastCommand: []
 
   readonly property var selected: (vm.instances.length > 0 && cursor >= 0 && cursor < vm.instances.length)
     ? vm.instances[cursor] : null
 
+  // The Windows versions the engine's own catalogue accepts, in the order the
+  // dialog cycles them. Only the ones a desktop user picks between.
+  readonly property var versions: ["11", "11l", "11e", "10", "10l", "2022", "2019", "tiny11"]
+
+  // One list for both dialogs, so a row renders the same way whichever opened
+  // it. `kind` decides what Space does and what the value column shows.
+  readonly property var fields: {
+    var f = []
+    if (mode === "create") f.push({ key: "name", label: "Name", kind: "text" })
+    f.push({ key: "ram", label: "RAM", kind: "number", min: 2, max: 64, step: 2, unit: "G" })
+    f.push({ key: "cores", label: "Cores", kind: "number", min: 1, max: 32, step: 1, unit: "" })
+    if (mode === "create") {
+      f.push({ key: "version", label: "Windows", kind: "choice", choices: root.versions })
+      f.push({ key: "disk", label: "Disk", kind: "number", min: 16, max: 1024, step: 16, unit: "G" })
+    }
+    f.push({ key: "internet", label: "Internet", kind: "toggle" })
+    f.push({ key: "gpu", label: "GPU", kind: "toggle" })
+    f.push({ key: "audio", label: "Sound", kind: "toggle" })
+    return f
+  }
+
+  readonly property var currentField: (fieldIndex >= 0 && fieldIndex < fields.length)
+    ? fields[fieldIndex] : null
+
+  function defaultSettings() {
+    return { version: "11", ram: 4, cores: 2, disk: 64, internet: true, gpu: false, audio: false }
+  }
+
+  // An instance's listing values back into the draft's shape: "8G" is 8,
+  // "on"/"off" is a boolean. Anything unreadable falls back to the default, so
+  // a hand-edited instance.conf cannot leave the dialog with a blank field.
+  function settingsOf(instance) {
+    var out = defaultSettings()
+    if (!instance) return out
+    function gigabytes(text) {
+      var match = String(text || "").match(/^[0-9]{1,4}/)
+      return match ? parseInt(match[0], 10) : 0
+    }
+    var ram = gigabytes(instance.ram)
+    var cores = gigabytes(instance.cores)
+    var disk = gigabytes(instance.disk)
+    if (ram > 0) out.ram = ram
+    if (cores > 0) out.cores = cores
+    if (disk > 0) out.disk = disk
+    if (instance.version) out.version = String(instance.version)
+    out.internet = String(instance.internet) !== "off"
+    out.gpu = String(instance.gpu) === "on"
+    out.audio = String(instance.audio) === "on"
+    return out
+  }
+
+  function setDraft(key, value) {
+    var next = {}
+    for (var k in draft) next[k] = draft[k]
+    next[key] = value
+    draft = next
+  }
+
+  // ── dialog lifecycle ───────────────────────────────────────────────────────
+  function openEditFor(index) {
+    if (index < 0 || index >= vm.instances.length) return
+    cursor = index
+    openEdit()
+  }
+
+  function openEdit() {
+    if (!selected) return
+    editingName = String(selected.name)
+    original = settingsOf(selected)
+    draft = settingsOf(selected)
+    fieldIndex = 0
+    numberBuffer = ""
+    pendingRemove = ""
+    notice = ""
+    mode = "edit"
+  }
+
+  function openCreate() {
+    original = defaultSettings()
+    draft = defaultSettings()
+    nameBuffer = ""
+    fieldIndex = 0
+    numberBuffer = ""
+    pendingRemove = ""
+    notice = ""
+    mode = "create"
+  }
+
+  // Escape, Cancel, and the end of a successful save all land here: the dialog
+  // is dropped whole so a discarded draft cannot leak into the next machine.
+  function closeDialog() {
+    mode = "list"
+    fieldIndex = 0
+    numberBuffer = ""
+    editingName = ""
+    nameBuffer = ""
+    draft = defaultSettings()
+    original = defaultSettings()
+  }
+
+  // ── the draft under the cursor ─────────────────────────────────────────────
+  function moveField(dy) {
+    if (fields.length === 0) return
+    fieldIndex = (fieldIndex + dy + fields.length) % fields.length
+    numberBuffer = ""
+  }
+
+  function fieldText(field) {
+    if (!field) return ""
+    if (field.kind === "text") return nameBuffer === "" ? "—" : nameBuffer
+    if (field.kind === "toggle") return draft[field.key] ? "On" : "Off"
+    return String(draft[field.key]) + (field.unit || "")
+  }
+
+  function adjust(dir) {
+    var field = currentField
+    if (!field || dir === 0) return
+    if (field.kind === "choice") {
+      var at = field.choices.indexOf(String(draft[field.key]))
+      if (at < 0) at = 0
+      setDraft(field.key, field.choices[(at + dir + field.choices.length) % field.choices.length])
+    } else if (field.kind === "number") {
+      var value = Number(draft[field.key]) || field.min
+      setDraft(field.key, Math.min(field.max, Math.max(field.min, value + dir * field.step)))
+    } else if (field.kind === "toggle") {
+      setDraft(field.key, !draft[field.key])
+    }
+    numberBuffer = ""
+  }
+
+  // Space: change the value under the cursor. Typed characters go through
+  // typeInto, because a number is faster typed than stepped and a name can only
+  // be typed.
+  function activateField() {
+    var field = currentField
+    if (!field) return
+    if (field.kind === "toggle") setDraft(field.key, !draft[field.key])
+    else if (field.kind === "choice") adjust(1)
+    else if (field.kind === "number") adjust(1)
+  }
+
+  function typeInto(text) {
+    var field = currentField
+    if (!field) return
+    if (field.kind === "text") {
+      if (text === "\b") nameBuffer = nameBuffer.substring(0, nameBuffer.length - 1)
+      else if (/^[A-Za-z0-9-]$/.test(text)) nameBuffer = (nameBuffer + text.toLowerCase()).substring(0, 32)
+      return
+    }
+    if (field.kind !== "number") return
+    if (!/^[0-9]$/.test(text)) return
+    var next = (numberBuffer + text).substring(0, 5)
+    var value = parseInt(next, 10)
+    if (value < field.min || value > field.max) {
+      // A digit that would only ever be a prefix of the wanted number still has
+      // to be remembered ("1" before "16"), so keep the buffer and wait.
+      if (next.length < 3) { numberBuffer = next; return }
+      return
+    }
+    numberBuffer = next
+    setDraft(field.key, value)
+  }
+
+  // ── commands ───────────────────────────────────────────────────────────────
+  // The engine's own validators are the contract; this mirrors the instance-name
+  // rule so a typo is refused in the panel instead of in a polkit prompt.
+  function validName(name) {
+    return /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name)
+  }
+
+  // Only what changed, in the engine's KEY=VALUE spelling.
+  function configArgs() {
+    var pairs = []
+    var keys = ["ram", "cores", "internet", "gpu", "audio"]
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i]
+      if (draft[key] === original[key]) continue
+      if (key === "ram") pairs.push("ram=" + draft.ram + "G")
+      else if (key === "cores") pairs.push("cores=" + draft.cores)
+      else pairs.push(key + "=" + (draft[key] ? "on" : "off"))
+    }
+    return ["config", editingName].concat(pairs)
+  }
+
+  function createArgs(name) {
+    var args = ["create", name,
+                "--version", String(draft.version),
+                "--ram", draft.ram + "G",
+                "--cores", String(draft.cores),
+                "--disk", draft.disk + "G"]
+    if (!draft.internet) args.push("--no-internet")
+    args.push(draft.gpu ? "--gpu" : "--no-gpu")
+    args.push(draft.audio ? "--audio" : "--no-audio")
+    return args
+  }
+
+  function runEngine(args) {
+    lastCommand = args
+    vm.run(args)
+  }
+
+  function submit() {
+    if (mode === "create") {
+      var name = nameBuffer.trim()
+      if (!validName(name)) {
+        notice = "Name: 1-32 lowercase letters, digits or hyphens"
+        return
+      }
+      // Built before the dialog drops its draft; the name is already captured.
+      var args = createArgs(name)
+      closeDialog()
+      runEngine(args)
+      return
+    }
+    if (mode !== "edit") return
+    var args = configArgs()
+    if (args.length === 2) {
+      notice = "No change to save"
+      return
+    }
+    closeDialog()
+    notice = "Saved; restart to apply"
+    runEngine(args)
+  }
+
+  // ── list actions ───────────────────────────────────────────────────────────
   function clampCursor() {
     if (vm.instances.length === 0) { cursor = 0; return }
     if (cursor >= vm.instances.length) cursor = vm.instances.length - 1
@@ -49,42 +303,47 @@ Panel {
   function moveCursor(dy) {
     if (vm.instances.length === 0) return
     cursor = (cursor + dy + vm.instances.length) % vm.instances.length
+    pendingRemove = ""
   }
 
   function launchSelected() {
     if (!selected) return
-    vm.run(["launch", String(selected.name)])
+    runEngine(["launch", String(selected.name)])
   }
 
   function stopSelected() {
     if (!selected) return
     if (selected.status !== "running") return
-    vm.run(["stop", String(selected.name)])
+    runEngine(["stop", String(selected.name)])
+  }
+
+  // The row's Delete control asks once and then acts: the second press on the
+  // same row removes it, and pressing anywhere else cancels the question.
+  function askRemoveFor(index, name) {
+    cursor = index
+    if (pendingRemove === String(name)) { doRemove(); return }
+    pendingRemove = String(name)
   }
 
   function askRemove() {
     if (!selected) return
-    pendingRemove = String(selected.name)
+    askRemoveFor(cursor, String(selected.name))
   }
 
   function doRemove() {
     if (pendingRemove === "") return
-    vm.run(["remove", pendingRemove])
+    var name = pendingRemove
     pendingRemove = ""
-  }
-
-  function createInstance() {
-    var name = nameBuffer.trim()
-    mode = "list"
-    nameBuffer = ""
-    if (name === "") return
-    vm.run(["create", name])
+    runEngine(["remove", name])
   }
 
   onOpenedChanged: if (opened) {
     vm.refresh()
     clampCursor()
     Qt.callLater(function () { keyCatcher.forceActiveFocus() })
+  } else {
+    closeDialog()
+    pendingRemove = ""
   }
 
   Connections {
@@ -137,32 +396,45 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(360))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(420))
+    contentWidth: panel.fittedContentWidth(Style.space(400))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(520))
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
 
       onCloseRequested: {
-        if (root.mode === "create") { root.mode = "list"; root.nameBuffer = ""; return }
+        if (root.mode !== "list") { root.closeDialog(); return }
         if (root.pendingRemove !== "") { root.pendingRemove = ""; return }
         root.close()
       }
       onMoveRequested: function (dx, dy) {
-        if (root.mode === "create") return
+        if (root.mode !== "list") {
+          if (dy !== 0) root.moveField(dy)
+          if (dx !== 0) root.adjust(dx)
+          return
+        }
         if (dx !== 0) root.switchPanel(dx)
         else root.moveCursor(dy)
       }
+      // Enter. In a dialog it is the Save/Create button; in the list it is the
+      // launch the row click also does.
+      onReturnRequested: if (root.mode !== "list") root.submit()
+      // Space, and Enter in the list.
       onActivateRequested: {
-        if (root.mode === "create") root.createInstance()
-        else root.launchSelected()
+        if (root.mode === "list") root.launchSelected()
+        else root.activateField()
       }
-      onDeleteRequested: root.askRemove()
-      onTabRequested: function (direction) { root.switchPanel(direction) }
+      onDeleteRequested: {
+        if (root.mode === "list") root.askRemove()
+      }
+      onTabRequested: function (direction) {
+        if (root.mode === "list") root.switchPanel(direction)
+        else root.moveField(direction)
+      }
       onTextKey: function (t) {
-        if (root.mode === "create") {
-          if (t.length === 1 && /[A-Za-z0-9_-]/.test(t)) root.nameBuffer += t
+        if (root.mode !== "list") {
+          root.typeInto(t)
           return
         }
         if (root.pendingRemove !== "") {
@@ -172,12 +444,8 @@ Panel {
         }
         if (t === "s" || t === "S") root.stopSelected()
         else if (t === "r" || t === "R" || t === "x" || t === "X") root.askRemove()
-        else if (t === "n" || t === "N") { root.mode = "create"; root.nameBuffer = "" }
-        else if (t === "c" || t === "C") {
-          root.close()
-          Quickshell.execDetached(["uwsm-app", "--", "foot", "-e",
-            "omarchy-subsystem-for-windows", "create", "--help"])
-        }
+        else if (t === "e" || t === "E") root.openEdit()
+        else if (t === "n" || t === "N") root.openCreate()
       }
 
       Column {
@@ -188,9 +456,12 @@ Panel {
 
         PanelHero {
           width: column.width - column.padding * 2
-          title: "Subsystem for Windows"
+          title: root.mode === "list"
+            ? "Subsystem for Windows"
+            : (root.mode === "edit" ? "Settings — " + root.editingName : "New machine")
           meta: {
             if (!vm.installed) return "engine not on PATH"
+            if (root.mode !== "list") return "Enter saves · Esc cancels"
             if (vm.count === 0) return "no instances"
             return vm.count + (vm.count === 1 ? " instance" : " instances") +
                    (vm.running > 0 ? " — " + vm.running + " running" : "")
@@ -204,16 +475,15 @@ Panel {
           width: column.width - column.padding * 2
         }
 
-        // Empty list, no engine, or the instances themselves: three states that
-        // must not look alike, because only one of them means "press n".
+        // ── the instances ──────────────────────────────────────────────────
         Text {
           textFormat: Text.PlainText
           width: column.width - column.padding * 2
-          visible: vm.count === 0
+          visible: root.mode === "list" && vm.count === 0
           wrapMode: Text.WordWrap
           text: !vm.installed
             ? "omarchy-subsystem-for-windows is not on PATH. Run ./install.sh in the checkout."
-            : "No instances yet. Press n to create one with the engine's defaults."
+            : "No instances yet. New machine creates one."
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
@@ -222,7 +492,7 @@ Panel {
         Column {
           width: column.width - column.padding * 2
           spacing: Style.space(4)
-          visible: vm.count > 0
+          visible: root.mode === "list" && vm.count > 0
 
           Repeater {
             model: vm.instances
@@ -234,6 +504,7 @@ Panel {
 
               readonly property bool current: index === root.cursor
               readonly property bool running: modelData.status === "running"
+              readonly property bool confirming: root.pendingRemove === String(modelData.name)
 
               width: parent.width
               height: line.implicitHeight + Style.spacing.rowPaddingX
@@ -284,15 +555,43 @@ Panel {
                   font.pixelSize: Style.font.caption
                 }
 
-                Text {
-                  textFormat: Text.PlainText
-                  text: "RDP " + String(row.modelData.rdpPort)
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
+                Button {
+                  text: "Edit"
+                  fontSize: Style.font.caption
+                  fontFamily: root.fontFamily
+                  foreground: root.foreground
+                  horizontalPadding: Style.space(8)
+                  verticalPadding: Style.space(2)
+                  onClicked: root.openEditFor(row.index)
+                }
+
+                Button {
+                  text: row.confirming ? "Confirm" : "Delete"
+                  fontSize: Style.font.caption
+                  fontFamily: root.fontFamily
+                  foreground: row.confirming ? root.urgent : root.dim
+                  horizontalPadding: Style.space(8)
+                  verticalPadding: Style.space(2)
+                  onClicked: root.askRemoveFor(row.index, String(row.modelData.name))
                 }
               }
             }
+          }
+        }
+
+        RowLayout {
+          width: column.width - column.padding * 2
+          visible: root.mode === "list"
+          spacing: Style.space(8)
+
+          Button {
+            text: "New machine"
+            fontSize: Style.font.caption
+            fontFamily: root.fontFamily
+            foreground: root.foreground
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(4)
+            onClicked: root.openCreate()
           }
         }
 
@@ -304,9 +603,113 @@ Panel {
           visible: root.mode === "list" && vm.count > 0
           wrapMode: Text.WordWrap
           text: root.pendingRemove !== ""
-            ? "Remove " + root.pendingRemove + " and its disk? r or y to confirm, any other key to cancel."
-            : "Enter launches · s stops · r removes · n creates · c opens create --help"
+            ? "Remove " + root.pendingRemove + " and its disk? y or r confirms, any other key cancels."
+            : "Enter launches · s stops · e edits · r removes · n creates"
           color: root.pendingRemove !== "" ? root.urgent : root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
+        // ── the settings dialog ────────────────────────────────────────────
+        Column {
+          width: column.width - column.padding * 2
+          spacing: Style.space(4)
+          visible: root.mode !== "list"
+
+          Repeater {
+            model: root.fields
+
+            delegate: Rectangle {
+              id: field
+              required property var modelData
+              required property int index
+
+              readonly property bool current: index === root.fieldIndex
+
+              width: parent.width
+              height: fieldLine.implicitHeight + Style.spacing.rowPaddingX
+              radius: Style.cornerRadius
+              color: current ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
+                             : "transparent"
+
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                  root.fieldIndex = field.index
+                  root.numberBuffer = ""
+                  root.activateField()
+                }
+              }
+
+              RowLayout {
+                id: fieldLine
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                spacing: Style.space(8)
+
+                Text {
+                  textFormat: Text.PlainText
+                  Layout.fillWidth: true
+                  text: field.modelData.label
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                  font.weight: field.current ? Font.DemiBold : Font.Normal
+                  elide: Text.ElideRight
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: root.fieldText(field.modelData)
+                  color: field.current ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                }
+              }
+            }
+          }
+
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(8)
+
+            Button {
+              text: root.mode === "create" ? "Create" : "Save"
+              fontSize: Style.font.caption
+              fontFamily: root.fontFamily
+              foreground: root.foreground
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.submit()
+            }
+
+            Button {
+              text: "Cancel"
+              fontSize: Style.font.caption
+              fontFamily: root.fontFamily
+              foreground: root.dim
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.closeDialog()
+            }
+          }
+        }
+
+        // What the last attempt said — a refused name, an unchanged draft, a
+        // save that needs a restart. It belongs to the dialog as much as to the
+        // list, so it is shown in both.
+        Text {
+          textFormat: Text.PlainText
+          width: column.width - column.padding * 2
+          visible: root.notice !== ""
+          wrapMode: Text.WordWrap
+          text: root.notice
+          color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
@@ -314,12 +717,12 @@ Panel {
         Text {
           textFormat: Text.PlainText
           width: column.width - column.padding * 2
-          visible: root.mode === "create"
-          text: "New instance name: " + (root.nameBuffer === "" ? "—" : root.nameBuffer)
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.body
+          visible: root.mode !== "list"
           wrapMode: Text.WordWrap
+          text: "j/k field · Space changes · digits type · Enter saves · Esc cancels"
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
         }
 
         Text {

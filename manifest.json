@@ -29,7 +29,7 @@
       "launch starts the VM if needed and connects over RDP; a session that connected but ended stops the VM, a failed connection leaves it running and says so",
       "The internet toggle recreates the container's network attachment with masquerading disabled, so an offline instance cannot reach the network",
       "instances --json reports each VM's name, state, ports and storage; the bar widget reads exactly that, so the panel never guesses",
-      "The bar widget shows a word and a state dot, lists instances, and launches, stops or removes them from the keyboard"
+      "The bar widget shows a word and a state dot, lists instances, and launches, stops, edits, creates or removes them by pointer or keyboard"
     ]
   }
 }
