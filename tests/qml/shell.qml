@@ -38,6 +38,14 @@ ShellRoot {
       ]
     }
 
+    // What a real Enter emits: PanelKeyCatcher sends return and then activate
+    // for the same press (so that Enter in the list reaches the row). Emitting
+    // only one of them would hide a press that acts twice.
+    function pressEnter(thePanel) {
+      thePanel.keys.returnRequested()
+      thePanel.keys.activateRequested()
+    }
+
     function joined(rows) {
       var lines = []
       for (var i = 0; i < rows.length; i++) lines.push(JSON.stringify(rows[i]))
@@ -96,6 +104,18 @@ ShellRoot {
       check("and says it is stopping", panel.notice, "Stopping games")
       panel.connectRow(0)
       check("Connect launches the running one", JSON.stringify(panel.lastCommand), '["launch","games"]')
+
+      console.log("Enter and a row press reach the same call")
+      panel.cursor = 0
+      panel.keys.moveRequested(0, 1)
+      check("j moves to work", panel.selected ? panel.selected.name : "-", "work")
+      pressEnter(panel)
+      check("Enter starts the machine under the cursor", JSON.stringify(panel.lastCommand),
+            '["launch","work"]')
+      panel.cursor = 0
+      panel.launchSelected()
+      check("a press on the row does the same", JSON.stringify(panel.lastCommand),
+            '["launch","games"]')
       panel.restartRow(0)
       check("Restart relaunches it", JSON.stringify(panel.lastCommand), '["relaunch","games"]')
       check("and says it is restarting", panel.notice, "Restarting games")
@@ -109,7 +129,7 @@ ShellRoot {
       check("and names the program", panel.exeName, "setup.exe")
       check("a machine is under the cursor", panel.selected ? panel.selected.name : "-", "games")
       panel.cursor = 1
-      panel.keys.returnRequested()
+      pressEnter(panel)
       check("Enter runs it on that machine", JSON.stringify(panel.lastCommand),
             '["--install","/tmp/Downloads/setup.exe","--instance","work"]')
       check("and says where it is starting", panel.notice, "Starting setup.exe on work")
@@ -188,7 +208,7 @@ ShellRoot {
       check("h turns it off", panel.draft.gpu, false)
 
       console.log("saving waits for the engine")
-      panel.keys.returnRequested()
+      pressEnter(panel)
       check("Save sends only what changed", JSON.stringify(panel.lastCommand),
             '["config","work","ram=16G","gpu=off"]')
       check("and says it is still saving", panel.notice, "Saving work")
