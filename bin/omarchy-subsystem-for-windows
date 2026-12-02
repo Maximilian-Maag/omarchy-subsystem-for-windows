@@ -9,7 +9,7 @@
 # omarchy:subcommand=relaunch [name] — Stop a VM and start it again
 # omarchy:subcommand=stop [name] — Stop a VM
 # omarchy:subcommand=status [name] — Show a VM's status
-# omarchy:subcommand=remove [name] — Remove a VM and its data
+# omarchy:subcommand=remove [--yes] [name] — Remove a VM and its data
 # omarchy:requires-sudo=true
 
 # The VM is an x86_64 Windows guest under KVM, which only an x86_64 host runs.
@@ -1877,7 +1877,10 @@ EOF
 }
 
 remove_windows() {
-  if ! gum confirm --affirmative "$(omarchy-i18n common.yes)" --negative "$(omarchy-i18n common.no)" --default=false "$(omarchy-i18n windowsVm.confirmRemove)"; then
+  local assume_yes="${1:-0}"
+  # The bar panel asks twice and then has no terminal to answer gum's question,
+  # so it passes --yes; gum's confirmation would only ever fail there.
+  if ((!assume_yes)) && ! gum confirm --affirmative "$(omarchy-i18n common.yes)" --negative "$(omarchy-i18n common.no)" --default=false "$(omarchy-i18n windowsVm.confirmRemove)"; then
     echo "Removal cancelled by user"
     exit 1
   fi
@@ -2561,7 +2564,7 @@ show_usage() {
   echo "                                   Apply a configuration change"
   echo "  stop [name]                      Stop a running VM"
   echo "  status [name]                    Show a VM's status"
-  echo "  remove [name]                    Remove a VM and its disk"
+  echo "  remove [--yes] [name]           Remove a VM and its disk (--yes skips the prompt)"
   echo "  help                             Show this help message"
   echo ""
   echo "Examples:"
@@ -2655,9 +2658,23 @@ config)
   config_windows "$@"
   ;;
 remove)
-  name="${2:-default}"
-  select_instance "$name" || exit 1
-  remove_windows
+  # --yes skips the terminal confirmation: the bar panel has already asked
+  # twice and runs without a TTY, where gum can only fail.
+  shift
+  assume_yes=0
+  name=""
+  for arg in "$@"; do
+    case $arg in
+    -y | --yes | --force) assume_yes=1 ;;
+    -*)
+      echo "Unknown option: $arg" >&2
+      exit 1
+      ;;
+    *) name="$arg" ;;
+    esac
+  done
+  select_instance "${name:-default}" || exit 1
+  remove_windows "$assume_yes"
   ;;
 launch | start)
   select_instance "${2:-default}" || exit 1

@@ -15,6 +15,15 @@
 
 ### Fixed
 
+- Deleting from the panel did nothing: the panel runs without a terminal and
+  `remove` opened `gum`'s confirmation, which needs `/dev/tty` and can only fail
+  there ("could not open TTY"), so the engine reported a cancellation nobody
+  gave. `remove` now takes `--yes` to skip that prompt, and the panel passes it —
+  it has already asked twice, and a refusal by the engine is shown as
+  "Could not remove …" with the engine's own message underneath. The prompt
+  still guards a person at a shell, and the flag is refused if misspelled rather
+  than being read as an instance name.
+
 - A new machine's name could not be typed: the panel collected a name one key at
   a time through the same dispatcher the list uses for `j`, `k`, `h`, `l` and
   `x`, so those letters moved the cursor instead of reaching the name, and there
