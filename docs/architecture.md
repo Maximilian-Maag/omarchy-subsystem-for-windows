@@ -98,14 +98,33 @@ refused by Enter rather than silently saving the prefix that happened to parse
 ("90" over a 64 GB maximum must not become 9). Backspace edits the digits, and
 the draft never holds a value the engine would reject.
 
-The dialog runs with the panel's own keyboard cursor rather than Qt's focus
-chain: `test_bar_widget_dialogs.sh` -> `tests/qml_logic.py` loads the real
+**The name is a text field; everything after it is the panel's own cursor.** The
+panel's key dispatcher owns single letters — `j`, `k`, `h`, `l` and `x` move the
+cursor or delete — which is right for a list and wrong for a name. The name is
+therefore a real `TextField` that takes the keyboard when the dialog opens, and
+the dispatcher is `blocked` while it has focus. `nameEditing` (the intent) and
+`nameFocused` (the fact) are separate: a field that never got focus must not
+leave the panel keyless. `Tab` hands the keys back and moves to the first
+setting, `Enter` creates from inside the field, and a click on another row does
+the same.
+
+**An icon is built from its code point, not from a `\u` escape.** A Material
+Design glyph sits above U+FFFF, and `"\uf012c"` in QML is U+F012 followed by a
+literal `c`: it draws two characters, not a check. `String.fromCodePoint(0xF012C)`
+is the only form that survives, so each glyph is a named property (`iconEdit`,
+`iconRemove`, `iconAdd`, `iconSave`, `iconCancel`) with its MDI name in a
+comment. Every one keeps its word as a tooltip; the bar label stays a word.
+
+The dialog runs on the panel's keyboard cursor rather than Qt's focus chain:
+`test_bar_widget_dialogs.sh` -> `tests/qml_logic.py` loads the real
 `Panel.qml` offscreen against stubbed `qs.Ui` and a stub engine on `PATH`, so a
 check that could rewrite a VM is impossible and none of the panel's decisions
 need a compositor. The suite emits the panel's key dispatcher signals (j/k, Tab,
 Enter, Space, Escape, a typed letter, Delete), so the handlers behind the keys
 are covered and not only the functions they call; the key-to-signal mapping is
-Omarchy's `PanelKeyCatcher`, not this repository's.
+Omarchy's `PanelKeyCatcher`, not this repository's. The one thing offscreen
+cannot produce is an active window, so the name field's focus is modelled
+(`nameFocused`) and what is asserted is the wiring, not the compositor's gift.
 
 The one decision the harness cannot hold still is the queued listing refresh in
 `Service.qml`: a probe cannot be kept in flight in a synchronous offscreen run,

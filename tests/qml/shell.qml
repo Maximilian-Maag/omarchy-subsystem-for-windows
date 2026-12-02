@@ -175,16 +175,25 @@ ShellRoot {
       check("with a name field first", panel.fields[0].key, "name")
       check("and the create-only settings", labels(panel.fields),
             "Name|RAM|Cores|Windows|Disk|Internet|GPU|Sound")
-      check("the name starts empty", panel.fieldText(panel.fields[0]), "—")
-      panel.typeInto("W")
-      panel.typeInto("o")
-      panel.typeInto("r")
-      panel.typeInto("k")
-      panel.typeInto("\b")
-      check("backspace edits the name", panel.nameBuffer, "wor")
-      panel.typeInto("k")
-      check("typing names the machine", panel.nameBuffer, "work")
-      check("a name is lowercased", panel.validName(panel.nameBuffer), true)
+      check("the name field takes the keys", panel.nameEditing, true)
+      // Offscreen has no active window, so the focus the field would take is
+      // modelled here; what is asserted is that focus and the dispatcher agree.
+      panel.nameFocused = true
+      check("so the list shortcuts are blocked", panel.keys.blocked, true)
+      check("the name starts empty", panel.nameBuffer, "")
+      // The field reports what Qt put in it; j, k, h, l and x reach it as text
+      // because the dispatcher is blocked, which a single-key buffer could not.
+      panel.nameTyped("klo-xj")
+      check("letters the list uses are name characters here", panel.nameBuffer, "klo-xj")
+      panel.nameTyped("-x")
+      check("a leading hyphen is not a name", panel.validName(panel.nameBuffer), false)
+      panel.nameTyped("Work")
+      check("a capital is accepted as a name", panel.validName(panel.nameBuffer.toLowerCase()), true)
+
+      panel.leaveName(1)
+      check("Tab leaves the name field", panel.nameEditing, false)
+      check("the dispatcher is live again", panel.keys.blocked, false)
+      check("and the cursor is on the next field", panel.currentField.key, "ram")
 
       panel.fieldIndex = 3
       check("the Windows field cycles", panel.fieldText(panel.currentField), "11")
