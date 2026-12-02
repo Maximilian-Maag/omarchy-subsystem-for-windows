@@ -607,6 +607,7 @@ Panel {
         mode: root.mode, cursor: root.cursor, field: root.fieldIndex,
         name: root.nameBuffer, pending: root.pendingRemove,
         notice: root.notice, draft: root.draft, last: root.lastCommand,
+        busy: vm.busy, progress: vm.progress,
         open: root.opened, nameEditing: root.nameEditing, nameFocused: root.nameFocused
       })
     }
