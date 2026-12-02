@@ -51,6 +51,10 @@ Panel {
   //           cursor, digits type a number, Enter saves, Escape discards.
   // create  → the same dialog with a name row; Enter creates.
   property int cursor: 0
+  // Set while Enter's return signal is being handled; the activate that the
+  // catcher sends in the same press then drops itself. closeDialog() clears it
+  // so the flag cannot outlive the press that set it.
+  property bool enterHandled: false
   property string mode: "list"        // list | edit | create | exe
   // The program a double-clicked .exe handed to the panel: it is a Windows
   // program, so the panel asks which machine runs it instead of trying to
@@ -658,14 +662,27 @@ Panel {
         if (dx !== 0) root.switchPanel(dx)
         else root.moveCursor(dy)
       }
-      // Enter. In a dialog it is the Save/Create button; in the list it is the
-      // launch the row click also does; on a program's machine list it runs it.
+      // Enter. In a dialog it is the Save/Create button; on a program's machine
+      // list it runs the program. The catcher sends Enter as both return and
+      // activate (so that Enter in the list reaches the row, where the action
+      // is), which would make one press save and then toggle the field it just
+      // closed, or launch a machine the save had nothing to do with; the flag
+      // marks the press as spent so the second signal is dropped.
       onReturnRequested: {
-        if (root.mode === "exe") root.runExe(root.cursor)
-        else if (root.mode !== "list") root.submit()
+        if (root.mode === "exe") {
+          root.enterHandled = true
+          root.runExe(root.cursor)
+        } else if (root.mode !== "list") {
+          root.enterHandled = true
+          root.submit()
+        }
       }
       // Space, and Enter in the list.
       onActivateRequested: {
+        if (root.enterHandled) {
+          root.enterHandled = false
+          return
+        }
         if (root.mode === "exe") root.runExe(root.cursor)
         else if (root.mode === "list") root.launchSelected()
         else root.activateField()
