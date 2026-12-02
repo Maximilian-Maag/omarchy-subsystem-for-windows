@@ -69,10 +69,15 @@ for control in Edit Delete "New machine" Start Stop Restart; do
 done
 pass "the row and panel controls are icons that keep their words as tooltips"
 
-# Text, not a glyph: the label is the word the panel is named after, because a
-# symbol has to be recognised where a word can be read.
-grep -qF '"VM "' "$PANEL" || fail "the bar label is the word VM, not an icon"
-pass "the bar label is a word"
+# The bar carries the Windows mark with the number running beside it, and the
+# count is a number so the label still says something a screen can be asked for.
+grep -qF 'iconWindows: String.fromCodePoint(0xF05B3)' "$PANEL" ||
+  fail "the bar label has no Windows mark"
+grep -qF 'text: vm.running > 0 ? root.iconWindows + " " + vm.running : root.iconWindows' "$PANEL" ||
+  fail "the bar label does not carry the running count"
+grep -qF 'instance(s) running' "$PANEL" ||
+  fail "the mark has no words to fall back on"
+pass "the bar label is the Windows mark and a count"
 
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin validate "$ROOT" >/dev/null 2>&1 || fail "omarchy plugin validate accepts the manifest"

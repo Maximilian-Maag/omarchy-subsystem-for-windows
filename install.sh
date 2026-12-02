@@ -16,11 +16,22 @@ PLUGIN_DIR=$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd -P)
 PREFIX="${PREFIX:-/usr/local}"
 BIN_SRC="$PLUGIN_DIR/bin/omarchy-subsystem-for-windows"
 BIN_DEST="$PREFIX/bin/omarchy-subsystem-for-windows"
+OPEN_EXE_SRC="$PLUGIN_DIR/bin/osw-open-exe"
+OPEN_EXE_DEST="$PREFIX/bin/osw-open-exe"
 ALIAS_DEST="$PREFIX/bin/osw"
 COMMAND_NAME=omarchy-subsystem-for-windows
+PLUGIN_ID=maximilian-maag.subsystem-for-windows
 # Marker the alias carries so --uninstall only removes a wrapper this script
 # wrote, never a file the user put there.
 ALIAS_MARKER="omarchy-subsystem-for-windows alias"
+# The .desktop entry this script owns; the marker is how --uninstall tells its
+# own file from one the user edited.
+DESKTOP_NAME=osw-windows-program.desktop
+DESKTOP_MARKER="X-Omarchy-Plugin: $PLUGIN_ID"
+# Keybinding file, sourced from hyprland.lua; the require line is added once.
+KEYS_FILE=osw-bindings.lua
+KEYS_REQUIRE='require("hypr.osw-bindings")'
+KEYS_BINDING="SUPER + ALT + W"
 
 die() {
   echo "omarchy-subsystem-for-windows: $*" >&2
@@ -39,7 +50,43 @@ as_root() {
   fi
 }
 
+# The MIME types a Windows program can arrive as. The engine re-checks the magic
+# number, so a mislabelled file is refused there rather than run here.
+desktop_mimes() {
+  printf '%s\n' application/x-ms-dos-executable application/x-msdownload \
+    application/x-msi application/vnd.microsoft.portable-executable
+}
+
+# Drop this entry from the user's mimeapps.list. xdg-mime cannot be asked to
+# forget a default, only to set one, so the file is edited directly.
+unassociate_mime() {
+  local file="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
+  [[ -f $file ]] || return 0
+  # xdg-mime writes one "mime=entry" line per type, so the line goes; the
+  # inline form (several entries separated by ;) is trimmed as well.
+  sed -i -e "\|=${DESKTOP_NAME}$|d" -e "s|${DESKTOP_NAME};||g" -- "$file"
+}
+
 uninstall() {
+  # The desktop entry and keybinding first: they point at the commands this
+  # script installed, so they must not outlive them.
+  local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  local desktop="$apps/$DESKTOP_NAME"
+  if [[ -f $desktop ]] && grep -qF "$DESKTOP_MARKER" -- "$desktop" 2>/dev/null; then
+    rm -f -- "$desktop" && echo "  Removed $desktop."
+    unassociate_mime
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" 2>/dev/null || true
+  fi
+  local keys="$HOME/.config/hypr/$KEYS_FILE"
+  if [[ -f $keys ]] && grep -qF "omarchy: $PLUGIN_ID" -- "$keys" 2>/dev/null; then
+    rm -f -- "$keys" && echo "  Removed $keys."
+    local hypr="$HOME/.config/hypr/hyprland.lua"
+    if [[ -f $hypr ]] && grep -qF "$KEYS_REQUIRE" -- "$hypr"; then
+      grep -vF "$KEYS_REQUIRE" -- "$hypr" >"$hypr.osw-tmp" && mv -- "$hypr.osw-tmp" "$hypr"
+      echo "  Removed the keybinding include from $hypr."
+    fi
+    command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || true
+  fi
   # The alias first: it is a wrapper this script wrote, so it goes away with the
   # engine. A wrapper someone else replaced is left alone, like the engine.
   if [[ -f $ALIAS_DEST ]] && grep -q "$ALIAS_MARKER" -- "$ALIAS_DEST" 2>/dev/null; then
@@ -60,6 +107,11 @@ uninstall() {
     echo "  Removed $BIN_DEST."
   else
     die "could not remove $BIN_DEST"
+  fi
+  if [[ -e $OPEN_EXE_DEST ]] && cmp -s -- "$OPEN_EXE_SRC" "$OPEN_EXE_DEST"; then
+    rm -f -- "$OPEN_EXE_DEST" 2>/dev/null || as_root rm -f -- "$OPEN_EXE_DEST" ||
+      die "could not remove $OPEN_EXE_DEST"
+    echo "  Removed $OPEN_EXE_DEST."
   fi
 }
 
@@ -109,7 +161,79 @@ fi
 rm -f -- "$alias_tmp"
 echo "  Installed $ALIAS_DEST."
 
-# ── 3. Report the elevation path this install gives you ───────────────────────
+# ── 2c. The .exe handler the desktop entry points at ──────────────────────────
+[[ -f $OPEN_EXE_SRC ]] || die "handler not found at $OPEN_EXE_SRC"
+if ! install -m 0755 -- "$OPEN_EXE_SRC" "$OPEN_EXE_DEST" 2>/dev/null; then
+  as_root install -m 0755 -- "$OPEN_EXE_SRC" "$OPEN_EXE_DEST" || die "could not install $OPEN_EXE_DEST"
+fi
+echo "  Installed $OPEN_EXE_DEST."
+
+# ── 3. Desktop integration, as the user ───────────────────────────────────────
+# These files belong to the person, not to root: a .desktop entry and a
+# keybinding under /root would wire nothing. Running this through sudo is
+# therefore reported and skipped rather than done in the wrong home.
+if ((EUID == 0)); then
+  echo "  NOTE: run ./install.sh as yourself (it elevates only for $PREFIX/bin),"
+  echo "        or the desktop entry and keybinding land in root's home."
+else
+  apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  desktop="$apps/$DESKTOP_NAME"
+  mkdir -p -- "$apps" 2>/dev/null || true
+  desktop_tmp=$(mktemp) || die "could not create a temporary file"
+  cat >"$desktop_tmp" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Run a Windows program
+Comment=A .exe is not a Linux program; choose the Windows machine that runs it
+Exec=$OPEN_EXE_DEST %f
+Icon=applications-wine
+Terminal=false
+NoDisplay=true
+MimeType=$(desktop_mimes | paste -sd';' -);
+$DESKTOP_MARKER
+EOF
+  if ! install -m 0644 -- "$desktop_tmp" "$desktop" 2>/dev/null; then
+    as_root install -m 0644 -- "$desktop_tmp" "$desktop" || die "could not write $desktop"
+  fi
+  rm -f -- "$desktop_tmp"
+  echo "  Installed $desktop."
+
+  # The default handler for those types. A file manager reads the same database,
+  # so this is what makes a double click land here instead of nowhere.
+  mimes=()
+  while read -r mime; do mimes+=("$mime"); done < <(desktop_mimes)
+  if command -v xdg-mime >/dev/null 2>&1; then
+    for mime in "${mimes[@]}"; do
+      xdg-mime default "$DESKTOP_NAME" "$mime" 2>/dev/null || true
+    done
+  fi
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" 2>/dev/null || true
+
+  # ── 4. A keybinding for the panel ───────────────────────────────────────────
+  hypr_dir="$HOME/.config/hypr"
+  keys="$hypr_dir/$KEYS_FILE"
+  if [[ -d $hypr_dir ]]; then
+    cat >"$keys" <<EOF
+-- omarchy: $PLUGIN_ID
+-- Generated by install.sh; re-run it to update instead of editing this file.
+-- Opens the Windows machine panel from anywhere.
+hl.unbind("$KEYS_BINDING")
+o.bind("$KEYS_BINDING", "Windows VMs", "omarchy-shell $PLUGIN_ID toggle")
+EOF
+    echo "  Installed $keys."
+    hypr="$hypr_dir/hyprland.lua"
+    if [[ -f $hypr ]] && ! grep -qF "$KEYS_REQUIRE" -- "$hypr"; then
+      printf '\n-- %s keybindings\n%s\n' "$PLUGIN_ID" "$KEYS_REQUIRE" >>"$hypr"
+      echo "  Added the include to $hypr."
+    fi
+    command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || true
+    echo "  Binding: $KEYS_BINDING opens the panel."
+  else
+    echo "  NOTE: no $hypr_dir, so no keybinding was written."
+  fi
+fi
+
+# ── 5. Report the elevation path this install gives you ───────────────────────
 if [[ $(stat -Lc '%u' -- "$BIN_DEST" 2>/dev/null) == 0 ]]; then
   echo "  Privileged actions re-exec $BIN_DEST through pkexec."
 else

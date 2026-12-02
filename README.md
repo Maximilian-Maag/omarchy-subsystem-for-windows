@@ -42,18 +42,23 @@ omarchy plugin remove maximilian-maag.subsystem-for-windows --yes
 ./install.sh --uninstall          # removes the copy on PATH and the `osw` alias
 ```
 
-`--uninstall` leaves the engine alone if the file on PATH differs from this
+`./install.sh` also installs the `.exe` handler (`osw-open-exe`), a `.desktop`
+entry that claims the Windows program types, and the keybinding above; all three
+belong to the user, so run the script as yourself rather than through `sudo`.
+`--uninstall` removes them again, and it leaves the engine alone if the file on
+PATH differs from this
 checkout, so an unrelated command with the same name is never deleted. Instances
 are not touched: `omarchy-subsystem-for-windows remove <name>` disposes of one.
 
 ## Bar widget
 
-With the plugin enabled, the bar carries a `VM` label — `VM 1` while one instance
-is up — and clicking it opens the panel. Every machine in the list carries a
-pencil and a bin (the words `Edit` and `Delete` are their tooltips), plus a
-play triangle while it is stopped or a stop square and a restart arrow while it
-is running; the panel has a `+` for a new machine. The same things work from the
-keyboard:
+With the plugin enabled, the bar carries the Windows mark and, while something
+is up, how many instances are running; clicking it opens the panel. Every
+machine in the list carries a pencil and a bin (the words `Edit` and `Delete`
+are their tooltips), plus a play triangle while it is stopped, or a monitor, a
+stop square and a restart arrow while it is running; the panel has a `+` for a
+new machine. The monitor is the pointer's way of doing what Enter does to a
+running machine: open a session. The same things work from the keyboard:
 
 ```
 Enter / l   start the selected instance and connect over RDP
@@ -63,6 +68,10 @@ e           edit its settings
 Delete / r  remove it and its disk (asks a second time)
 n           start a new machine
 ```
+
+`SUPER + ALT + W` opens the panel from anywhere; `./install.sh` writes that
+binding into `~/.config/hypr/osw-bindings.lua` and includes it from
+`hyprland.lua`.
 
 The pencil and the `+` open the same settings dialog. It offers only what takes
 effect on a machine: RAM, cores, internet, GPU and sound for an existing
@@ -106,12 +115,36 @@ The panel answers on its IPC target, so a keybinding can open the dialog it want
 ```
 omarchy-shell maximilian-maag.subsystem-for-windows toggle      # open or close
 omarchy-shell maximilian-maag.subsystem-for-windows newMachine  # the new-machine dialog
+omarchy-shell maximilian-maag.subsystem-for-windows openExe F   # ask which machine runs F
 omarchy-shell maximilian-maag.subsystem-for-windows state       # what it is showing, as JSON
 ```
 
 `state` prints the mode, the cursor, the draft and the last argv it ran, so a
 script — or a bug report — can say what the panel was doing without reading the
 screen.
+
+## Windows programs
+
+A `.exe` is not a Linux program, so double-clicking one cannot run it here. The
+handler `install.sh` installs claims the Windows program types and lands on a
+panel that says exactly that — the file's name, one line explaining that it runs
+on a Windows machine instead, and the machines to choose from:
+
+```
+Enter / click  run it on the selected machine
+j / k          choose the machine
+Esc            cancel
+```
+
+The chosen machine gets it through the engine's own path (`--install <file>
+--instance <name>`): the file is copied into the guest's share and started there,
+and the machine is started first if it was down. The handler is a plain script,
+so it also works without the widget: it asks in a terminal with `gum`, or says
+that there are no machines yet. From a shell the same thing is
+
+```bash
+omarchy-subsystem-for-windows --install ~/Downloads/Setup.exe --instance work
+```
 
 ## Requirements
 
