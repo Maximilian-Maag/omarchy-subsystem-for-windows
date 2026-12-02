@@ -55,6 +55,9 @@ Panel {
   // catcher sends in the same press then drops itself. closeDialog() clears it
   // so the flag cannot outlive the press that set it.
   property bool enterHandled: false
+  // When the delete confirmation was armed, so the second press can be told from
+  // a double click.
+  property real pendingSince: 0
   property string mode: "list"        // list | edit | create | exe
   // The program a double-clicked .exe handed to the panel: it is a Windows
   // program, so the panel asks which machine runs it instead of trying to
@@ -542,10 +545,24 @@ Panel {
 
   // The row's Delete control asks once and then acts: the second press on the
   // same row removes it, and pressing anywhere else cancels the question.
+  // Two presses delete, but only two presses: a double click is one gesture,
+  // and a bin that deletes on the second event of a double click destroys a
+  // machine because the pointer bounced. The second press has to be a decision,
+  // so it must come after the double-click window has closed.
+  readonly property int confirmDelay: 500
+
   function askRemoveFor(index, name) {
     cursor = index
-    if (pendingRemove === String(name)) { doRemove(); return }
+    if (pendingRemove === String(name)) {
+      if (Date.now() - pendingSince < confirmDelay) {
+        notice = "Still armed: press again to delete " + name
+        return
+      }
+      doRemove()
+      return
+    }
     pendingRemove = String(name)
+    pendingSince = Date.now()
   }
 
   function askRemove() {

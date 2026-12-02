@@ -161,8 +161,13 @@ ShellRoot {
       check("and says it is removing", panel.notice, "Removing work")
       panel.askRemoveFor(0, "games")
       check("a row's Delete asks too", panel.pendingRemove, "games")
+      var afterWork = JSON.stringify(panel.lastCommand)
       panel.askRemoveFor(0, "games")
-      check("a second press on the same row deletes it", JSON.stringify(panel.lastCommand), '["remove","--yes","games"]')
+      check("a double click does not delete", JSON.stringify(panel.lastCommand), afterWork)
+      check("and says it is still armed", panel.notice.indexOf("Still armed") === 0, true)
+      panel.pendingSince = Date.now() - 1000
+      panel.askRemoveFor(0, "games")
+      check("a deliberate second press deletes it", JSON.stringify(panel.lastCommand), '["remove","--yes","games"]')
 
       console.log("edit dialog")
       panel.cursor = 1

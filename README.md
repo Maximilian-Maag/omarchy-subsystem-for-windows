@@ -100,6 +100,11 @@ changed setting takes effect when the machine is restarted. The dialog says
 the draft it sent and the engine's own message, instead of reporting a save it
 did not get.
 
+Delete asks twice, and the second press has to be a decision: a press
+within half a second of the first is a double click and is refused, because one
+bounce of the pointer should not destroy a machine. The row's bin turns into a
+check while it is armed, and any other action drops the question.
+
 Each number has `-` and `+` controls for the pointer, and digits typed on the
 focused row are shown as typed: `90` in a field that stops at 64 stays on screen
 and Enter refuses it, rather than saving the `9` the first digit happened to be.
