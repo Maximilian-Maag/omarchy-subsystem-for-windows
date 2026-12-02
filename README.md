@@ -9,7 +9,7 @@ and settings. This repository packages the engine as an Omarchy plugin.
 | Plugin id | `maximilian-maag.subsystem-for-windows` |
 | Kind | `bar-widget` — entry point `Panel.qml` |
 | Licence | MIT |
-| Requires | x86_64 host with KVM, Docker with the compose plugin, polkit, `xfreerdp3` |
+| Requires | x86_64 host with KVM, Docker with the compose plugin, polkit **with an authentication agent**, `xfreerdp3` |
 | Elevates | `install.sh` writes a root-owned copy to `/usr/local/bin`; the engine re-executes itself through `pkexec` for privileged actions |
 
 ## Install
@@ -149,7 +149,11 @@ omarchy-subsystem-for-windows --install ~/Downloads/Setup.exe --instance work
 ## Requirements
 
 - An x86_64 machine with KVM (the guest is x86_64).
-- Docker with the compose plugin, and polkit for the elevation prompt.
+- Docker with the compose plugin, and polkit for the elevation prompt — including a
+  running agent (`hyprpolkitagent` on Hyprland). Without one, `pkexec` waits for a
+  prompt that cannot appear, and every privileged action, in the panel or in a
+  terminal, hangs with no message. `pgrep -a polkit-agent-helper-1` shows the
+  prompt in progress; no agent process at all is the fault.
 - `xfreerdp3` for the RDP window. `install` adds `freerdp`, `openbsd-netcat` and
   `gum` through `omarchy-pkg-add` when they are missing.
 

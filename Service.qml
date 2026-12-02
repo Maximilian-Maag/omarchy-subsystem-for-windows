@@ -32,6 +32,16 @@ Item {
   // without it would leave the panel editing values the engine no longer has.
   property bool refreshQueued: false
 
+  // What the running command last said, in its own words. A privileged action
+  // prints "this may prompt for authorization" and then waits for a prompt that
+  // may never come; without this line the panel looks dead while the engine is
+  // sitting in pkexec.
+  property string progress: ""
+
+  // True while a command the panel started is still running, so the panel can say
+  // whose turn it is instead of overwriting the command of a live process.
+  readonly property bool busy: action.running
+
   function refresh() {
     if (probe.running) {
       refreshQueued = true
@@ -65,9 +75,12 @@ Item {
   // A command the panel starts itself (launch, stop, remove, create) reports back
   // through this, so a failure shows as a sentence instead of a silent no-op.
   function run(args, onDone) {
+    if (busy) return false
+    progress = ""
     action.command = ["omarchy-subsystem-for-windows"].concat(args)
     action.onExit = onDone
     action.running = true
+    return true
   }
 
   property var onExit: null
@@ -98,9 +111,15 @@ Item {
   Process {
     id: action
     property var onExit: null
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: if (String(text).trim() !== "") root.lastError = ""
+    // Read line by line, not at the end: the line that matters ("this may
+    // prompt for authorization") is printed before the wait it describes.
+    stdout: SplitParser {
+      onRead: function (line) {
+        var text = String(line).trim()
+        if (text === "") return
+        root.lastError = ""
+        root.progress = text.substring(0, 160)
+      }
     }
     stderr: StdioCollector {
       waitForEnd: true
@@ -109,6 +128,7 @@ Item {
     onExited: (code) => {
       if (code !== 0 && root.lastError === "")
         root.lastError = "exit " + code
+      root.progress = ""
       if (typeof action.onExit === "function") action.onExit(code)
       action.onExit = null
       root.refresh()
