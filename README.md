@@ -49,9 +49,9 @@ are not touched: `omarchy-subsystem-for-windows remove <name>` disposes of one.
 ## Bar widget
 
 With the plugin enabled, the bar carries a `VM` label — `VM 1` while one instance
-is up — and clicking it opens the panel. Every machine in the list has its own
-`Edit` and `Delete` control, and the panel has one `New machine` button; the same
-things work from the keyboard:
+is up — and clicking it opens the panel. Every machine in the list carries a
+pencil and a bin (the words `Edit` and `Delete` are their tooltips), and the
+panel has a `+` for a new machine. The same things work from the keyboard:
 
 ```
 Enter / l   launch the selected instance over RDP
@@ -61,11 +61,12 @@ Delete / r  remove it and its disk (asks a second time)
 n           start a new machine
 ```
 
-`Edit` and `New machine` open the same settings dialog. It offers only what takes
+The pencil and the `+` open the same settings dialog. It offers only what takes
 effect on a machine: RAM, cores, internet, GPU and sound for an existing
 instance, plus the name, Windows version and disk size for a new one. Disk size
 and version are read when the disk is created, so they are not offered for a
-machine that already has one. In the dialog:
+machine that already has one. The dialog's two buttons are a check (save or
+create) and an ✕ (cancel); their words are the tooltips. In the dialog:
 
 ```
 j / k       field
@@ -74,6 +75,12 @@ Space       change the value (a switch flips, a number steps, a version cycles)
 Enter       save (update through `config`) or create (through `create`)
 Esc         cancel
 ```
+
+The name is an ordinary text field with the cursor in it: it takes every letter,
+including `j`, `k`, `h`, `l` and `x`, which the list uses as shortcuts, plus
+backspace, paste and the arrow keys. While it holds the cursor the panel's own
+keys are off; `Tab` moves to the first setting and hands the keys back, and
+`Enter` creates even from inside the field.
 
 A save sends only the settings that changed, as `config <name> KEY=VALUE`; a
 changed setting takes effect when the machine is restarted. The dialog says
@@ -88,6 +95,20 @@ and Enter refuses it, rather than saving the `9` the first digit happened to be.
 The panel is built from `instances --json`, so nothing it shows is guessed. Put it
 somewhere else in the bar with `omarchy bar move
 maximilian-maag.subsystem-for-windows --section right`.
+
+### From a script
+
+The panel answers on its IPC target, so a keybinding can open the dialog it wants:
+
+```
+omarchy-shell maximilian-maag.subsystem-for-windows toggle      # open or close
+omarchy-shell maximilian-maag.subsystem-for-windows newMachine  # the new-machine dialog
+omarchy-shell maximilian-maag.subsystem-for-windows state       # what it is showing, as JSON
+```
+
+`state` prints the mode, the cursor, the draft and the last argv it ran, so a
+script — or a bug report — can say what the panel was doing without reading the
+screen.
 
 ## Requirements
 

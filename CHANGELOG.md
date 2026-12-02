@@ -13,10 +13,30 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A new machine's name could not be typed: the panel collected a name one key at
+  a time through the same dispatcher the list uses for `j`, `k`, `h`, `l` and
+  `x`, so those letters moved the cursor instead of reaching the name, and there
+  was no backspace, no paste and no cursor to correct a typo with. The name is
+  now an ordinary text field that takes the keyboard on open (the panel's own
+  keys are blocked while it has the cursor), is lowercased when the engine is
+  called rather than while typing, and offers `Tab` to reach the settings and
+  `Enter` to create.
+- The row controls and the dialog's buttons are icons instead of words: a pencil
+  and a bin on every row (the bin turns into a check while it waits for the
+  second press), a `+` for a new machine, a check for save/create and an ✕ for
+  cancel. Each keeps its word as a tooltip. The glyphs are built from their code
+  points: `"\uf012c"` in QML is U+F012 followed by a literal `c`, so the first
+  attempt drew two stray characters instead of a check and a close.
+
 ### Added
 
+- `state` on the panel's IPC target returns what it is showing and holding as
+  JSON, and `newMachine` opens the new-machine dialog, so a keybinding or a bug
+  report does not need the screen.
 - The bar panel edits machines instead of only launching them: each row has
-  `Edit` and `Delete` controls and the panel has one `New machine` button. Edit
+  `Edit` and `Delete` controls (a pencil and a bin) and the panel a `+`. Edit
   and New machine open the same settings dialog — name, Windows version, RAM,
   cores, disk, internet, GPU and sound for a new machine; RAM, cores, internet,
   GPU and sound for an existing one, because disk size and version are read only

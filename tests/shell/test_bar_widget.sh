@@ -60,13 +60,14 @@ for verb in launch stop remove create config; do
 done
 pass "the panel drives launch, stop, remove, create and config"
 
-# Each machine carries its own Edit and Delete control and the panel one New
-# machine button: the panel is driven by pointer as well as by key, so a verb
-# reachable only by a remembered letter is a missing control.
+# Each machine carries its own edit and delete control and the panel one new-machine
+# button. They are declared as words somewhere because an icon alone is unreadable:
+# keep every label as a tooltip string so this check can find it.
+grep -qF 'iconText:' "$PANEL" || fail "the panel's row controls are icon buttons"
 for control in Edit Delete "New machine"; do
-  grep -qF "\"$control\"" "$PANEL" || fail "the panel has a $control control"
+  grep -qF "\"$control\"" "$PANEL" || fail "the $control control keeps its word as a tooltip"
 done
-pass "every machine has Edit and Delete, and the panel has New machine"
+pass "the row and panel controls are icons that keep their words as tooltips"
 
 # Text, not a glyph: the label is the word the panel is named after, because a
 # symbol has to be recognised where a word can be read.

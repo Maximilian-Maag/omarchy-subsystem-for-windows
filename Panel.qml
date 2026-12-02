@@ -55,8 +55,24 @@ Panel {
   property int fieldIndex: 0
   property string pendingRemove: ""
   property string editingName: ""
+  // Nerd Font glyphs (Material Design icon names after each). A private-use
+  // character above U+FFFF cannot be written as \uXXXX in QML — "\uf012c" is
+  // U+F012 plus a literal "c" — so they are built from their code points.
+  readonly property string iconEdit: String.fromCodePoint(0xF03EB)      // md-pencil
+  readonly property string iconRemove: String.fromCodePoint(0xF0A79)   // md-trash-can
+  readonly property string iconAdd: String.fromCodePoint(0xF0415)      // md-plus
+  readonly property string iconSave: String.fromCodePoint(0xF012C)     // md-check
+  readonly property string iconCancel: String.fromCodePoint(0xF0156)   // md-close
+
   property string nameBuffer: ""
   property string numberBuffer: ""
+  // True while the name field owns the keys. The panel's dispatcher is blocked
+  // then, so the letters it uses as shortcuts are typed into the name instead.
+  // `nameEditing` is the intent, `nameFocused` the fact: if the field never got
+  // the keyboard (an inactive window, a compositor that did not hand it over)
+  // the panel keeps its own keys instead of eating every key press.
+  property bool nameEditing: false
+  property bool nameFocused: false
   property string notice: ""
 
   // The dialog's working copy and the values it opened with, so Save can send
@@ -147,6 +163,7 @@ Panel {
 
   function openEdit() {
     if (!selected) return
+    nameEditing = false
     editingName = String(selected.name)
     original = settingsOf(selected)
     draft = settingsOf(selected)
@@ -166,6 +183,34 @@ Panel {
     pendingRemove = ""
     notice = ""
     mode = "create"
+    // The name is the first thing a new machine needs, so the field takes the
+    // keys as soon as the dialog exists.
+    nameEditing = true
+    Qt.callLater(function () { root.focusNameField() })
+  }
+
+  // Ask the editor for the keyboard rather than trusting the delegate's focus
+  // binding: a panel opened from the bar hands focus over a mapped surface, and
+  // this runs after the dialog's rows exist.
+  function focusNameField() {
+    if (mode !== "create" || fieldRows.count === 0) return
+    var row = fieldRows.itemAt(0)
+    if (row && row.editor) row.editor.forceActiveFocus()
+  }
+
+  // The field reports what was typed; it is the TextField's text, already
+  // edited, so nothing here builds a name out of single key presses.
+  function nameTyped(text) {
+    nameBuffer = String(text).substring(0, 32)
+  }
+
+  // Tab out of the name field and back to the panel's own cursor, so j/k walks
+  // the settings again instead of typing letters into the name.
+  function leaveName(direction) {
+    nameEditing = false
+    nameFocused = false
+    keyCatcher.forceActiveFocus()
+    moveField(direction)
   }
 
   // Escape, Cancel, and the end of a successful save all land here: the dialog
@@ -174,6 +219,8 @@ Panel {
     mode = "list"
     fieldIndex = 0
     numberBuffer = ""
+    nameEditing = false
+    nameFocused = false
     editingName = ""
     nameBuffer = ""
     draft = defaultSettings()
@@ -196,7 +243,6 @@ Panel {
 
   function fieldText(field) {
     if (!field) return ""
-    if (field.kind === "text") return nameBuffer === "" ? "—" : nameBuffer
     if (field.kind === "toggle") return draft[field.key] ? "On" : "Off"
     var typed = typedDigits(field)
     return (typed !== "" ? typed : String(draft[field.key])) + (field.unit || "")
@@ -238,15 +284,11 @@ Panel {
     else if (field.kind === "number") adjust(1)
   }
 
+  // Digits only: a name is typed into a real editor, and a switch or a version
+  // is not typed at all.
   function typeInto(text) {
     var field = currentField
-    if (!field) return
-    if (field.kind === "text") {
-      if (text === "\b") nameBuffer = nameBuffer.substring(0, nameBuffer.length - 1)
-      else if (/^[A-Za-z0-9-]$/.test(text)) nameBuffer = (nameBuffer + text.toLowerCase()).substring(0, 32)
-      return
-    }
-    if (field.kind !== "number") return
+    if (!field || field.kind !== "number") return
     if (text === "\b") {
       // Backspace edits what is on screen. A prefix that is still below the
       // minimum ("1" of a wanted "16") leaves the applied value alone.
@@ -308,7 +350,9 @@ Panel {
       return
     }
     if (mode === "create") {
-      var name = nameBuffer.trim()
+      // The engine's names are lowercase; typing "Work" here is not an error,
+      // it is a capital that is not part of the name.
+      var name = nameBuffer.trim().toLowerCase()
       if (!validName(name)) {
         notice = "Name: 1-32 lowercase letters, digits or hyphens"
         return
@@ -434,6 +478,18 @@ Panel {
       return vm.count + " instance(s), " + vm.running + " running"
     }
     function launch(name: string): string { vm.run(["launch", name]); return "launched" }
+    // Open the new-machine dialog from outside, for a keybinding or a script.
+    function newMachine(): string { root.open(); root.openCreate(); return "create" }
+    // What the panel is showing and holding, for a script or a person checking
+    // it from outside without reading the screen.
+    function state(): string {
+      return JSON.stringify({
+        mode: root.mode, cursor: root.cursor, field: root.fieldIndex,
+        name: root.nameBuffer, pending: root.pendingRemove,
+        notice: root.notice, draft: root.draft, last: root.lastCommand,
+        open: root.opened, nameEditing: root.nameEditing, nameFocused: root.nameFocused
+      })
+    }
   }
 
   // ── Bar button ──────────────────────────────────────────────────────────────
@@ -474,6 +530,10 @@ Panel {
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
+
+      // The name field's keys are its own: while it holds the cursor the panel
+      // must not read j/k/h/l/x as shortcuts or Enter as Save.
+      blocked: root.nameEditing && root.nameFocused
 
       onCloseRequested: {
         if (root.mode !== "list") { root.closeDialog(); return }
@@ -627,23 +687,20 @@ Panel {
                   font.pixelSize: Style.font.caption
                 }
 
-                Button {
-                  text: "Edit"
-                  fontSize: Style.font.caption
-                  fontFamily: root.fontFamily
+                // Icons, because a row is read at a glance; the word is the
+                // tooltip, and the keys stay where they were.
+                PanelActionButton {
+                  iconText: root.iconEdit
+                  tooltipText: "Edit"
                   foreground: root.foreground
-                  horizontalPadding: Style.space(8)
-                  verticalPadding: Style.space(2)
                   onClicked: root.openEditFor(row.index)
                 }
 
-                Button {
-                  text: row.confirming ? "Confirm" : "Delete"
-                  fontSize: Style.font.caption
-                  fontFamily: root.fontFamily
+                PanelActionButton {
+                  iconText: row.confirming ? root.iconSave : root.iconRemove
+                  tooltipText: row.confirming ? "Confirm delete" : "Delete"
                   foreground: row.confirming ? root.urgent : root.dim
-                  horizontalPadding: Style.space(8)
-                  verticalPadding: Style.space(2)
+                  hoverColor: row.confirming ? root.urgent : root.foreground
                   onClicked: root.askRemoveFor(row.index, String(row.modelData.name))
                 }
               }
@@ -656,13 +713,13 @@ Panel {
           visible: root.mode === "list"
           spacing: Style.space(8)
 
-          Button {
-            text: "New machine"
-            fontSize: Style.font.caption
-            fontFamily: root.fontFamily
+          PanelActionButton {
+            iconText: root.iconAdd
+            tooltipText: "New machine"
+            bordered: true
             foreground: root.foreground
-            horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(4)
+            size: Style.space(26)
+            fontSize: Style.font.subtitle
             onClicked: root.openCreate()
           }
         }
@@ -689,6 +746,7 @@ Panel {
           visible: root.mode !== "list"
 
           Repeater {
+            id: fieldRows
             model: root.fields
 
             delegate: Rectangle {
@@ -698,6 +756,10 @@ Panel {
 
               readonly property bool current: index === root.fieldIndex
 
+              // The name row's editor, so the dialog can hand it the keys
+              // instead of hoping a binding did.
+              property alias editor: nameField
+
               width: parent.width
               height: fieldLine.implicitHeight + Style.spacing.rowPaddingX
               radius: Style.cornerRadius
@@ -705,14 +767,17 @@ Panel {
                              : "transparent"
 
               // Selecting a row changes nothing; only the controls do, so a
-              // click that lands on RAM cannot silently add a gigabyte.
+              // click that lands on RAM cannot silently add a gigabyte. It also
+              // takes the keys back from the name field.
               MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
+                  root.nameEditing = false
                   root.fieldIndex = field.index
                   root.numberBuffer = ""
+                  if (root.mode !== "list") keyCatcher.forceActiveFocus()
                 }
               }
 
@@ -736,13 +801,36 @@ Panel {
                   elide: Text.ElideRight
                 }
 
-                Text {
-                  textFormat: Text.PlainText
+                // A real editor, not a buffer the panel types into: the panel's
+                // key dispatcher owns j/k/h/l/x for the list, so a name the
+                // panel collected as key presses could never contain them.
+                // While this field has focus the dispatcher is blocked and Qt
+                // handles typing, backspace, paste and cursor moves itself.
+                TextField {
+                  id: nameField
                   visible: field.modelData.kind === "text"
-                  text: root.fieldText(field.modelData)
-                  color: field.current ? root.foreground : root.dim
-                  font.family: root.fontFamily
+                  Layout.preferredWidth: Style.space(150)
+                  text: root.nameBuffer
+                  placeholderText: "name"
+                  foreground: root.foreground
+                  hasCursor: field.current
                   font.pixelSize: Style.font.body
+                  focus: root.nameEditing && field.modelData.kind === "text"
+                  onTextEdited: root.nameTyped(text)
+                  onActiveFocusChanged: {
+                    root.nameFocused = activeFocus
+                    if (activeFocus) {
+                      root.fieldIndex = field.index
+                      root.nameEditing = true
+                    } else {
+                      root.nameEditing = false
+                    }
+                  }
+                  Keys.onReturnPressed: root.submit()
+                  Keys.onEnterPressed: root.submit()
+                  Keys.onEscapePressed: root.closeDialog()
+                  Keys.onTabPressed: root.leaveName(1)
+                  Keys.onBacktabPressed: root.leaveName(-1)
                 }
 
                 // A switch is its own button: one press, either direction, by
@@ -804,27 +892,25 @@ Panel {
             }
           }
 
-          RowLayout {
-            width: parent.width
+          // A Row, not a RowLayout: two icon buttons are packed by their own
+          // width, and a layout with extra space leaves the second one stranded
+          // in the middle of the card.
+          Row {
             spacing: Style.space(8)
 
             Button {
-              text: root.mode === "create" ? "Create" : "Save"
-              fontSize: Style.font.caption
-              fontFamily: root.fontFamily
+              iconText: root.iconSave
+              bordered: true
+              tooltipText: root.mode === "create" ? "Create" : "Save"
               foreground: root.foreground
-              horizontalPadding: Style.space(10)
-              verticalPadding: Style.space(4)
               onClicked: root.submit()
             }
 
             Button {
-              text: "Cancel"
-              fontSize: Style.font.caption
-              fontFamily: root.fontFamily
+              iconText: root.iconCancel
+              bordered: true
+              tooltipText: "Cancel"
               foreground: root.dim
-              horizontalPadding: Style.space(10)
-              verticalPadding: Style.space(4)
               onClicked: root.closeDialog()
             }
           }
@@ -849,7 +935,9 @@ Panel {
           width: column.width - column.padding * 2
           visible: root.mode !== "list"
           wrapMode: Text.WordWrap
-          text: "j/k field · Space changes · digits type · Enter saves · Esc cancels"
+          text: root.nameEditing
+            ? "Type the name · Tab for the settings · Enter creates · Esc cancels"
+            : "j/k field · Space changes · digits type · Enter saves · Esc cancels"
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
