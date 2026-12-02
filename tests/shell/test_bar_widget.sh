@@ -64,7 +64,7 @@ pass "the panel drives launch, stop, remove, create and config"
 # button. They are declared as words somewhere because an icon alone is unreadable:
 # keep every label as a tooltip string so this check can find it.
 grep -qF 'iconText:' "$PANEL" || fail "the panel's row controls are icon buttons"
-for control in Edit Delete "New machine"; do
+for control in Edit Delete "New machine" Start Stop Restart; do
   grep -qF "\"$control\"" "$PANEL" || fail "the $control control keeps its word as a tooltip"
 done
 pass "the row and panel controls are icons that keep their words as tooltips"

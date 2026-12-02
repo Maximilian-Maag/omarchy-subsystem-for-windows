@@ -96,6 +96,15 @@ in the panel that ships — as icon tooltips now, since the controls themselves 
 glyphs. A number is reachable both ways too: `-` and `+` step it
 for the pointer, `h`/`l`, Space and digits for the keyboard.
 
+**A row offers only the actions its state allows.** A stopped machine gets a play
+triangle; a running one gets stop and restart. Start is the engine's `launch`,
+because that is what starting a machine means here — it boots and connects over
+RDP, the same call `Enter` makes — and restart is `relaunch`, which stops and
+launches again. Showing a stop square on a stopped machine would be a control
+that does nothing, and the panel's rule is that a click always does something.
+`tests/qml_logic.py` drives start/stop/restart against the fixture and asserts
+that a stopped machine ignores stop.
+
 **A save is called saved only when the engine said so.** The submitted draft is
 held until the process exits; exit 0 closes the dialog, and any other exit puts it
 back with exactly the values that were sent and the engine's stderr still on the
