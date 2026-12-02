@@ -74,6 +74,12 @@ machine dialog; offering them for an instance that already has a disk would
 promise a change that never happens. That is why the edit dialog carries RAM,
 cores, internet, GPU and sound and nothing else.
 
+**Delete asks twice, and the second press has to be deliberate.** A double click
+is one gesture that delivers two presses, so the confirmation also has a time
+(500 ms): a second press inside that window is refused with "Still armed" and the
+question stays open. The keyboard's answer (`y`) skips the delay because a typed
+letter cannot be a bouncing pointer.
+
 **Delete asks twice, and only the same machine answers the question.** The first
 press records the name, a second press on that same control removes it, and any
 other press — another row, another key, moving the cursor — drops the question.

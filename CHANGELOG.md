@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- A double click on a row's bin deleted the machine. Two presses are the panel's
+  confirmation, and a double click delivers exactly two — one gesture, one
+  bounce of the pointer, and the machine was gone. The second press now has to
+  come more than half a second after the first, which a double click cannot do;
+  the keyboard's `y`/`r` answer is unaffected, since typing a letter is already
+  deliberate.
+
+
 - Deleting from the panel did nothing: the panel runs without a terminal and
   `remove` opened `gum`'s confirmation, which needs `/dev/tty` and can only fail
   there ("could not open TTY"), so the engine reported a cancellation nobody
