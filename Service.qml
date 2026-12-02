@@ -27,8 +27,16 @@ Item {
     return n
   }
 
+  // A refresh asked for while a probe is in flight must not be dropped: the
+  // caller asked because a write just finished, and a listing that arrives
+  // without it would leave the panel editing values the engine no longer has.
+  property bool refreshQueued: false
+
   function refresh() {
-    if (probe.running) return
+    if (probe.running) {
+      refreshQueued = true
+      return
+    }
     probe.running = true
   }
 
@@ -73,6 +81,14 @@ Item {
     stderr: StdioCollector {
       waitForEnd: true
       onStreamFinished: if (String(text).trim() !== "") root.lastError = String(text).trim().substring(0, 200)
+    }
+    onExited: (code) => {
+      // The listing this probe printed is applied by the collector; the queued
+      // refresh now runs against a free probe and reads the post-write state.
+      if (root.refreshQueued) {
+        root.refreshQueued = false
+        root.refresh()
+      }
     }
   }
 

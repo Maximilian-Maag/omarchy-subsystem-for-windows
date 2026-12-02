@@ -57,6 +57,60 @@ paths and ports, and the read-only listing.
 privileged writer. `test_windows_vm_instances.sh` rejects dots, slashes, uppercase
 and leading or trailing hyphens.
 
+## The panel's dialogs
+
+**The panel never holds a setting of its own.** Edit and New machine open one
+dialog, and every value it offers ends up in the engine's own argument list: a
+save is `config <name> KEY=VALUE` with only the fields that changed, a create is
+`create <name> --version … --ram … --cores … --disk … [--no-internet] --gpu|--no-gpu
+--audio|--no-audio`. A setting the panel wrote into an instance itself would be a
+second source of truth beside the compose that root writes, so `configArgs()` and
+`createArgs()` are the only producers of an argument list and `tests/qml_logic.py`
+asserts them verbatim.
+
+**Only what takes effect on the instance is offered.** The Windows version and
+the disk size are read when the guest disk is created, so they belong to the New
+machine dialog; offering them for an instance that already has a disk would
+promise a change that never happens. That is why the edit dialog carries RAM,
+cores, internet, GPU and sound and nothing else.
+
+**Delete asks twice, and only the same machine answers the question.** The first
+press records the name, a second press on that same control removes it, and any
+other press — another row, another key, moving the cursor — drops the question.
+`tests/qml_logic.py` drives the pair and asserts that nothing runs after the first
+press.
+
+**Pointer and keyboard are the same path.** Each control calls the function its
+key calls, so a verb that exists only as a remembered letter is a missing
+control, and `tests/shell/test_bar_widget.sh` checks that the labels are present
+in the panel that ships. A number is reachable both ways too: `-` and `+` step it
+for the pointer, `h`/`l`, Space and digits for the keyboard.
+
+**A save is called saved only when the engine said so.** The submitted draft is
+held until the process exits; exit 0 closes the dialog, and any other exit puts it
+back with exactly the values that were sent and the engine's stderr still on the
+error line. The panel shows `Saving …` in between, so a refused `config` can never
+read as a saved one.
+
+**A number is committed only when it is legal, and shown while it is not.** Digits
+are displayed as typed, so a value outside the field's range stays visible and is
+refused by Enter rather than silently saving the prefix that happened to parse
+("90" over a 64 GB maximum must not become 9). Backspace edits the digits, and
+the draft never holds a value the engine would reject.
+
+The dialog runs with the panel's own keyboard cursor rather than Qt's focus
+chain: `test_bar_widget_dialogs.sh` -> `tests/qml_logic.py` loads the real
+`Panel.qml` offscreen against stubbed `qs.Ui` and a stub engine on `PATH`, so a
+check that could rewrite a VM is impossible and none of the panel's decisions
+need a compositor. The suite emits the panel's key dispatcher signals (j/k, Tab,
+Enter, Space, Escape, a typed letter, Delete), so the handlers behind the keys
+are covered and not only the functions they call; the key-to-signal mapping is
+Omarchy's `PanelKeyCatcher`, not this repository's.
+
+The one decision the harness cannot hold still is the queued listing refresh in
+`Service.qml`: a probe cannot be kept in flight in a synchronous offscreen run,
+so `refreshQueued` is reasoned rather than asserted.
+
 ## Launch
 
 **A session that connected stops the VM; a session that never connected leaves it

@@ -49,15 +49,41 @@ are not touched: `omarchy-subsystem-for-windows remove <name>` disposes of one.
 ## Bar widget
 
 With the plugin enabled, the bar carries a `VM` label — `VM 1` while one instance
-is up — and clicking it opens the panel:
+is up — and clicking it opens the panel. Every machine in the list has its own
+`Edit` and `Delete` control, and the panel has one `New machine` button; the same
+things work from the keyboard:
 
 ```
 Enter / l   launch the selected instance over RDP
 s           stop it
-r           remove it and its disk (asks a second time)
-n           type a name and press Enter to create with the engine's defaults
-c           open `create --help` in a terminal, for versions, RAM and ports
+e           edit its settings
+Delete / r  remove it and its disk (asks a second time)
+n           start a new machine
 ```
+
+`Edit` and `New machine` open the same settings dialog. It offers only what takes
+effect on a machine: RAM, cores, internet, GPU and sound for an existing
+instance, plus the name, Windows version and disk size for a new one. Disk size
+and version are read when the disk is created, so they are not offered for a
+machine that already has one. In the dialog:
+
+```
+j / k       field
+Space       change the value (a switch flips, a number steps, a version cycles)
+0-9         type a number
+Enter       save (update through `config`) or create (through `create`)
+Esc         cancel
+```
+
+A save sends only the settings that changed, as `config <name> KEY=VALUE`; a
+changed setting takes effect when the machine is restarted. The dialog says
+`Saving …` until the engine answers, and a refusal brings the dialog back with
+the draft it sent and the engine's own message, instead of reporting a save it
+did not get.
+
+Each number has `-` and `+` controls for the pointer, and digits typed on the
+focused row are shown as typed: `90` in a field that stops at 64 stays on screen
+and Enter refuses it, rather than saving the `9` the first digit happened to be.
 
 The panel is built from `instances --json`, so nothing it shows is guessed. Put it
 somewhere else in the bar with `omarchy bar move
@@ -169,6 +195,14 @@ The shell suites drive the real engine with stubbed `docker`, `pkexec` and
 `xfreerdp3`. The mount-boundary suites run in an unprivileged user namespace and
 skip when one is unavailable.
 
+`tests/qml_logic.py` drives the bar panel itself: it loads the real `Panel.qml`
+offscreen against Omarchy's `qs.Commons`/`qs.Ui` (with `KeyboardPanel`, a layer
+shell window, stubbed for a plain `Item`) and a stub engine on `PATH`, so the
+cursor, both dialogs, the argument list every control produces and the delete
+that has to be asked for twice are checked without a compositor and without
+touching a VM. It needs `quickshell` and `/usr/share/omarchy/shell`; without them
+that suite reports a skip.
+
 ## Layout
 
 ```
@@ -179,6 +213,8 @@ install.sh                          validate + copy the engine onto PATH
 manifest.json                       plugin manifest (kind: bar-widget)
 policy.json                         policy as code, test kinds, mutation floor
 tests/shell/                        shell suites
+tests/qml/                          offscreen harness stubs for the panel
+tests/qml_logic.py                  drives Panel.qml offscreen (no compositor)
 tests/mutation.json                 mutation targets and exemptions
 tools/                              run_tests.sh, policy_check.py, mutator.py,
                                     pin-image-digest.sh
