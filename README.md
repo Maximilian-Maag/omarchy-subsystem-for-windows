@@ -51,6 +51,13 @@ PATH differs from this
 checkout, so an unrelated command with the same name is never deleted. Instances
 are not touched: `osw remove <name>` disposes of one.
 
+An instance is its `instance.conf` — version, RAM, cores, disk, timezone,
+internet, ports, GPU, audio, USB. The compose file beside it is generated from
+those settings, so a compose that goes missing (an interrupted write, a crash
+between the two files) is rebuilt from the settings instead of the instance
+reading as gone; the engine says it is rebuilding before it does. The guest's
+disk and credentials are never touched by that.
+
 ## Bar widget
 
 With the plugin enabled, the bar carries the Windows mark and, while something

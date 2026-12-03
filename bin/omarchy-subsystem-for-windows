@@ -267,6 +267,12 @@ select_instance() {
   # accelerate the next one. load_instance_conf overrides these from disk.
   GPU=off
   AUDIO=off
+  # What instance.conf said, kept apart from the caller's arguments so a rebuild
+  # of a missing compose cannot take a setting from the shell that asked.
+  CONF_RAM=""
+  CONF_CORES=""
+  CONF_DISK=""
+  CONF_TZ=""
   if [[ $name == default ]]; then
     RUNTIME_DIR=$RUNTIME_BASE
     PROJECT=windows
@@ -307,6 +313,10 @@ load_instance_conf() {
   while IFS='=' read -r key value; do
     case "$key" in
     VERSION) valid_version "$value" && VERSION=$value ;;
+    RAM) valid_ram "$value" && CONF_RAM=$value ;;
+    CORES) valid_cores "$value" && CONF_CORES=$value ;;
+    DISK) valid_disk "$value" && CONF_DISK=$value ;;
+    TZ) valid_tz "$value" && CONF_TZ=$value ;;
     INTERNET) valid_internet "$value" && INTERNET=$value ;;
     WEB_PORT) valid_port "$value" && WEB_PORT=$value ;;
     RDP_PORT) valid_port "$value" && RDP_PORT=$value ;;
@@ -317,8 +327,36 @@ load_instance_conf() {
   done <"$INSTANCE_CONF"
 }
 
-# True when the instance has a compose on disk, i.e. has been created.
-instance_exists() { [[ -f $COMPOSE_FILE ]]; }
+# True when the instance has settings on disk. The compose is not the instance:
+# it is generated from instance.conf, and a compose that went missing between the
+# two writes — an interrupted writer, a crash, a kill — must not read as "your VM
+# is gone" while its disk and credentials sit there.
+instance_exists() { [[ -f $INSTANCE_CONF ]]; }
+
+# A VM whose settings survived but whose compose did not is rebuilt from those
+# settings rather than reported as not configured. Nothing in a compose is data:
+# every line is a setting, and the settings are still here. A settings file that
+# does not validate fails closed and says why, because a compose guessed from a
+# damaged file would be a different machine in the old one's place.
+ensure_compose() {
+  [[ -f $COMPOSE_FILE ]] && return 0
+  [[ -f $INSTANCE_CONF ]] || return 1
+  # The file, not whatever the shell last held: create, config and a rebuild can
+  # run in one process, and a compose built from stale globals would be the
+  # previous settings under the current machine's name.
+  load_instance_conf
+  local ram=${CONF_RAM:-4G} cores=${CONF_CORES:-2} disk=${CONF_DISK:-64G}
+  local tz=${CONF_TZ:-UTC} username password
+  username=$(read_credential USERNAME || true)
+  password=$(read_credential PASSWORD || true)
+  if [[ -z $username || -z $password ]]; then
+    echo "$PROG: '$INSTANCE' has settings but no usable credentials; cannot rebuild its compose." >&2
+    echo "To create it again: $PROG remove $INSTANCE && $PROG create $INSTANCE" >&2
+    return 1
+  fi
+  echo "Rebuilding the compose for '$INSTANCE' from its settings ..." >&2
+  write_compose "$ram" "$cores" "$disk" "$username" "$password" "$tz"
+}
 
 # --- privileged actions (run as root via pkexec, or directly when sudoless) ---
 
@@ -912,6 +950,7 @@ write_instance_conf() {
     printf 'RAM=%s\n' "$W_RAM"
     printf 'CORES=%s\n' "$W_CORES"
     printf 'DISK=%s\n' "$W_DISK"
+    printf 'TZ=%s\n' "${W_TZ:-UTC}"
     printf 'INTERNET=%s\n' "$W_INTERNET"
     printf 'WEB_PORT=%s\n' "$W_WEB_PORT"
     printf 'RDP_PORT=%s\n' "$W_RDP_PORT"
@@ -1939,10 +1978,11 @@ add_samba_alias() {
 
 launch_windows() {
   if ! migrate_legacy_compose; then
-    if [[ ! -f $COMPOSE_FILE ]]; then
+    if ! instance_exists; then
       echo "Windows VM not configured. Please run: $PROG install"
       exit 1
     fi
+    ensure_compose || exit 1
   fi
 
   # RDP credentials come from the private per-user file. Fall back to the compose
@@ -2136,6 +2176,7 @@ install_exe() {
     fi
     return 2
   fi
+  ensure_compose || return 2
 
   local shared base guest_path
   shared=$(instance_shared_dir) || {
@@ -2236,10 +2277,11 @@ install_exe() {
 
 stop_windows() {
   migrate_legacy_compose 2>/dev/null || true
-  if [[ ! -f $COMPOSE_FILE ]]; then
+  if ! instance_exists; then
     echo "Windows VM not configured."
     exit 1
   fi
+  ensure_compose || exit 1
 
   echo "Stopping Windows VM..."
   if priv down; then
@@ -2252,7 +2294,7 @@ stop_windows() {
 
 status_windows() {
   migrate_legacy_compose 2>/dev/null || true
-  if [[ ! -f $COMPOSE_FILE ]]; then
+  if ! instance_exists; then
     if [[ $INSTANCE == default ]]; then
       echo "Windows VM not configured."
       echo "To set up: $PROG install"
@@ -2262,6 +2304,7 @@ status_windows() {
     fi
     exit 1
   fi
+  ensure_compose >/dev/null || exit 1
 
   if ! CONTAINER_STATUS=$(priv status); then
     echo "Could not query the Windows VM (authorization declined?)."
