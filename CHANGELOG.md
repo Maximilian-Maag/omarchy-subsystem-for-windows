@@ -4,6 +4,18 @@
 
 ### Fixed
 
+- An instance whose compose went missing read as "not configured" while its
+  disk, its credentials and all of its settings were still on disk: a writer
+  killed between the two files — an interrupted create, a crash, an interrupted
+  remove — looked like a deleted VM that had come back as a stranger. The
+  compose is not the instance; `instance.conf` is, and it is what `status`,
+  `launch` and `stop` now ask for. A compose that is absent while its settings
+  survive is rebuilt from them (`ensure_compose`), byte for byte the compose
+  those settings produced, and the rebuild says so before it happens. Without
+  usable credentials it refuses and names the way back rather than guessing a
+  password into a root-written compose. `TZ` is now recorded in `instance.conf`
+  so the rebuild cannot silently move a guest's clock to UTC.
+
 - A double click on a row's bin deleted the machine. Two presses are the panel's
   confirmation, and a double click delivers exactly two — one gesture, one
   bounce of the pointer, and the machine was gone. The second press now has to

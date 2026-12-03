@@ -179,6 +179,29 @@ never mounts a disk or reaches into the guest itself. `tests/qml_logic.py` asser
 the argument list, and `tests/shell/test_open_exe.sh` covers the handler's four
 paths with stubs for `omarchy-shell`, `gum` and the engine.
 
+## Settings and the compose
+
+**`instance.conf` is the instance; the compose is generated from it.** The disk,
+the credentials and the settings are the machine — the compose is one derivation
+of them, and nothing in it is data that exists nowhere else. So the two files can
+part without the VM being lost: a writer killed between them, a crash, an
+interrupted remove.
+
+**A missing compose is rebuilt, not reported as missing settings.** `status`,
+`launch` and `stop` ask `instance_exists()` for `instance.conf`, then
+`ensure_compose()` regenerates the compose when it is absent, re-reading the file
+rather than trusting whatever the shell last held — create, config and a rebuild
+can run in one process, and a compose built from stale globals would be the
+previous settings under the current machine's name. `TZ` is part of
+`instance.conf` for that reason: a rebuild that defaulted to UTC would move a
+guest's clock without saying so. Without credentials the rebuild refuses and
+names the command that recreates the machine, because a compose with a guessed
+password is a different machine wearing this one's name.
+
+`tests/shell/test_windows_vm_instances.sh` removes the compose from a created
+instance and asserts the rebuilt file is byte-identical to the original, and that
+a rebuild with no credentials writes nothing.
+
 ## Launch
 
 **A session that connected stops the VM; a session that never connected leaves it

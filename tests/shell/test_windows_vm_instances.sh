@@ -366,3 +366,35 @@ grep -q '^CREATED=2001-02-03T04:05:06Z$' "$conf" ||
   fail "rewriting the metadata lost the creation stamp"
 grep -q '^INSTANCE=lab$' "$conf" || fail "rewriting the metadata lost the instance"
 pass "metadata keeps its creation stamp when rewritten"
+
+# --- settings without a compose ---------------------------------------------
+# The compose is generated from instance.conf, so the two writes can part: a
+# writer killed between them, a crash, an interrupted remove. What is left is a
+# VM with settings, credentials and a disk, and no compose. That is not "not
+# configured" — the compose is rebuilt from what survived, and the result has to
+# be the compose the settings would have produced, not a plausible one.
+
+select_instance rebuild
+create_windows rebuild --version 11 --ram 4G --cores 2 --disk 64G >/dev/null 2>&1 ||
+  fail "create for the rebuild case failed"
+original=$(cat "$COMPOSE_FILE")
+[[ -f $INSTANCE_CONF ]] || fail "create wrote no settings"
+rm -f "$COMPOSE_FILE"
+instance_exists || fail "an instance with settings and no compose was reported missing"
+ensure_compose || fail "ensure_compose refused to rebuild from the settings"
+[[ -f $COMPOSE_FILE ]] || fail "no compose was rebuilt"
+if [[ $(cat "$COMPOSE_FILE") != "$original" ]]; then
+  printf '%s\n' "$original" >/tmp/orig.yml
+  cp "$COMPOSE_FILE" /tmp/rebuilt.yml
+  diff -u /tmp/orig.yml /tmp/rebuilt.yml >&2 || true
+  fail "the rebuilt compose differs from the one its settings produced"
+fi
+pass "a compose that went missing is rebuilt from the settings that survived"
+
+# A settings file with no credentials cannot be rebuilt into the same machine:
+# its password would be guessed. It says so and leaves the compose absent.
+select_instance rebuild
+rm -f "$COMPOSE_FILE" "$CREDENTIALS_FILE"
+ensure_compose >/dev/null 2>&1 && fail "ensure_compose rebuilt without credentials"
+[[ -f $COMPOSE_FILE ]] && fail "a compose was written with no credentials to put in it"
+pass "a rebuild without credentials is refused, not guessed"
