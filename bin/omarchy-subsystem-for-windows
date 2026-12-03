@@ -167,7 +167,11 @@ priv() {
     run_priv "$action" "$@"
     return
   fi
-  if [[ $action != write_compose && $action != remove ]] && ! docker_needs_sudo; then
+  # These three write or delete root-owned state, so they always elevate: a
+  # docker-group user can read the lock directory, and running them here would
+  # fail with a permission error halfway through instead of prompting once.
+  if [[ $action != write_compose && $action != remove && $action != clear_runtime ]] &&
+    ! docker_needs_sudo; then
     # Bring-up normally runs directly for a docker-group user, but recreating
     # the protected bind anchors after reboot (or migrating an old compose)
     # still needs one privileged invocation.
