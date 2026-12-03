@@ -14,6 +14,19 @@ fi
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 export ROOT
 
+# Privileged actions (write_compose, remove, clear_runtime) go through pkexec in
+# production. A test cannot become root, and letting one reach pkexec means it
+# either blocks on a prompt or runs root's installed build instead of the code
+# under test — so tests call the privileged function directly, and anything that
+# still reaches pkexec fails loudly instead of quietly passing.
+export OSW_TEST_PRIV_DIRECT=1
+BASE_TEST_BIN=$(mktemp -d)
+trap 'rm -rf "$BASE_TEST_BIN"' EXIT
+printf '#!/bin/bash\necho "pkexec must not be reached in tests" >&2\nexit 99\n' >"$BASE_TEST_BIN/pkexec"
+chmod +x "$BASE_TEST_BIN/pkexec"
+PATH="$BASE_TEST_BIN:$PATH"
+export PATH
+
 require_command() {
   local command="$1"
 

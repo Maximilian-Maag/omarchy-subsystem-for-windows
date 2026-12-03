@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- A `remove` interrupted between its writes left an instance directory with no
+  settings in it: nothing listed it, `remove` could not reach it, and it was
+  root-owned files a user had to delete by hand. `remove` now clears such a
+  directory (`__priv_clear_runtime`) — refusing if a container is still up, and
+  refusing if the storage anchor still holds files rather than deleting data it
+  cannot attribute. `status` on such a directory names the command that clears it.
+  A `.compose.XXXXXX` temp left by a killed writer no longer keeps a removed
+  instance's directory alive either, because removal empties the runtime directory
+  depth-first instead of relying on `rmdir`.
 - An instance whose compose went missing read as "not configured" while its
   disk, its credentials and all of its settings were still on disk: a writer
   killed between the two files — an interrupted create, a crash, an interrupted

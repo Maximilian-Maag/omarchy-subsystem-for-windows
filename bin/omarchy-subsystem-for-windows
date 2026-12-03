@@ -142,9 +142,31 @@ priv_target() {
 # policy is auth_admin (not auth_admin_keep), so each elevated action prompts:
 # a launch asks once to start and, unless authorization is still cached by the
 # agent, again to stop.
+# The lock serialises actions on a machine. A directory with no settings is not a
+# machine, and asking for its lock fails for the same reason it has to be cleared —
+# so clearing skips the lock, and every other action takes it.
+run_priv() {
+  local action="$1"
+  shift
+  if [[ $action == clear_runtime ]]; then
+    __priv_clear_runtime "$@"
+  else
+    with_vm_lock "__priv_${action}" "$@"
+  fi
+}
+
 priv() {
   local action="$1"
   shift
+  # The tests cannot become root, and a test that reaches pkexec either prompts or
+  # runs the installed build instead of the code under test — which is how the
+  # remove tests kept passing while the repo's remove went uncovered. So a test
+  # run calls the privileged function directly, with the root check left to
+  # production, and the harness stubs pkexec to fail loudly if anything leaks.
+  if [[ ${OSW_TEST_PRIV_DIRECT:-0} == 1 ]] && ! is_production_runtime; then
+    run_priv "$action" "$@"
+    return
+  fi
   if [[ $action != write_compose && $action != remove ]] && ! docker_needs_sudo; then
     # Bring-up normally runs directly for a docker-group user, but recreating
     # the protected bind anchors after reboot (or migrating an old compose)
@@ -244,7 +266,7 @@ is_production_runtime() {
 # ../tmp/evil from running an arbitrary file as root.
 valid_priv_action() {
   case "$1" in
-  write_compose | up | up_wait | down | status | remove) return 0 ;;
+  write_compose | up | up_wait | down | status | remove | clear_runtime) return 0 ;;
   *) return 1 ;;
   esac
 }
@@ -1427,6 +1449,40 @@ __priv_up_wait() {
 # (authorization declined) rather than "no such container".
 __priv_status() { docker inspect --format='{{.State.Status}}' "$CONTAINER" 2>/dev/null || true; }
 
+# An instance directory with no settings is the debris of an interrupted create or
+# an interrupted remove: nothing in it is a machine, and `instances` does not list
+# it, so `remove` had no way to reach it and the only way out was rm -rf by hand
+# on a root-owned directory. It is emptied through the instance's own anchor, then
+# the directory this tool created is removed — and nothing outside it is touched.
+__priv_clear_runtime() {
+  [[ $INSTANCE != default ]] || return 1
+  [[ $RUNTIME_DIR == "$RUNTIME_BASE/instances/$INSTANCE" ]] || return 1
+  [[ -d $RUNTIME_DIR && ! -L $RUNTIME_DIR ]] || return 1
+  # There is no compose here to check a plan against, so the one thing that must
+  # not happen is clearing a directory out from under a machine that is still up.
+  if docker inspect "$CONTAINER" >/dev/null 2>&1; then
+    echo "$PROG: '$INSTANCE' still has a container; not clearing its directory" >&2
+    return 1
+  fi
+  # The anchors under the runtime directory are the only thing here that can hold
+  # data, and an instance with no settings cannot prove whose data it is — so
+  # anything left in storage stops the clear instead of being deleted on a guess.
+  if [[ -d $EXPECTED_STORAGE ]] &&
+    [[ -n $(find "$EXPECTED_STORAGE" -mindepth 1 -print -quit 2>/dev/null) ]]; then
+    echo "$PROG: '$INSTANCE' has no settings but its storage still holds files" >&2
+    echo "To delete it by hand: sudo rm -rf -- $EXPECTED_STORAGE $RUNTIME_DIR" >&2
+    return 1
+  fi
+  umount -- "$EXPECTED_SHARED" 2>/dev/null || true
+  umount -- "$EXPECTED_STORAGE" 2>/dev/null || true
+  rmdir -- "$EXPECTED_STORAGE" "$EXPECTED_SHARED" "$MOUNT_ROOT/users" "$MOUNT_ROOT" 2>/dev/null || true
+  # Depth-first so the anchors and the temp files a killed writer left can go:
+  # a writer that died after mounting leaves empty directories several levels
+  # down, and nothing with a file in it survives the storage refusal above.
+  find "$RUNTIME_DIR" -xdev -depth -mindepth 1 -delete || return 1
+  rmdir -- "$RUNTIME_DIR" 2>/dev/null || true
+}
+
 __priv_remove() {
   # Rebuild/verify both pinned binds before deleting through the storage anchor.
   # In particular, a legitimate ~/.windows symlink means deleting only the link
@@ -1476,9 +1532,16 @@ __priv_remove() {
   rm -f "$COMPOSE_FILE" "$INSTANCE_CONF"
   rmdir -- "$EXPECTED_STORAGE" "$EXPECTED_SHARED" "$CALLER_DATA_ROOT" 2>/dev/null || true
   # A named instance's runtime directory holds nothing else once its compose and
-  # metadata are gone; rmdir only succeeds when it is genuinely empty.
-  if [[ $INSTANCE != default ]]; then
-    rmdir -- "$MOUNT_ROOT/users" "$MOUNT_ROOT" "$RUNTIME_DIR" 2>/dev/null || true
+  # metadata are gone — except what a killed writer left: a .compose.XXXXXX temp,
+  # a lock directory. rmdir cannot clear those, and failing quietly leaves a
+  # directory that no instance owns: `instances` does not list it, `remove`
+  # cannot find it, and the only way out is rm -rf by hand. So the directory is
+  # emptied through its own anchor, the same way the storage above is, and only
+  # then removed.
+  if [[ $INSTANCE != default && -d $RUNTIME_DIR && ! -L $RUNTIME_DIR ]]; then
+    rmdir -- "$MOUNT_ROOT/users" "$MOUNT_ROOT" 2>/dev/null || true
+    find "$RUNTIME_DIR" -xdev -mindepth 1 -maxdepth 1 -delete || return 1
+    rmdir -- "$RUNTIME_DIR" 2>/dev/null || true
   fi
 }
 
@@ -1936,11 +1999,35 @@ remove_windows() {
       exit 1
     }
   fi
-  if [[ -f $COMPOSE_FILE ]]; then
+  # Removal deletes a disk, so it needs a compose to check the plan against: with
+  # settings on disk but no compose, rebuild one rather than delete a machine
+  # whose storage was never verified. Without the settings there is nothing to
+  # rebuild and nothing to keep.
+  if instance_exists && ensure_compose; then
     priv remove || {
       echo "❌ Windows VM removal stopped before user-side cleanup; inspect the VM data before retrying." >&2
       exit 1
     }
+  elif [[ $INSTANCE != default && -d $RUNTIME_DIR && ! -L $RUNTIME_DIR ]]; then
+    # Settings and compose are both gone but the directory is still here: the
+    # debris of an interrupted create or remove. Nothing in it is a machine, so
+    # removal means clearing it — and doing it here is what keeps a user from
+    # deleting root-owned files by hand.
+    # No compose was rebuilt — the settings are gone, or were not enough to
+    # rebuild one — so the plan for the disk cannot be checked and the disk is not
+    # touched. The runtime directory is still cleared, and what could not be
+    # verified is named with the command that finishes the job.
+    echo "Clearing the runtime directory for '$INSTANCE' (its storage cannot be verified)..."
+    priv clear_runtime || {
+      echo "❌ Could not clear the runtime directory for '$INSTANCE'." >&2
+      echo "To clear it by hand: sudo rm -rf -- $RUNTIME_DIR $EXPECTED_STORAGE" >&2
+      exit 1
+    }
+    if [[ -n $EXPECTED_STORAGE ]]; then
+      echo "Its disk, if any, was left alone: sudo rm -rf -- $EXPECTED_STORAGE"
+    else
+      echo "Its disk, if any, was left alone."
+    fi
   fi
 
   # The shared folder is deliberately left in place: it is a user-facing
@@ -2300,6 +2387,11 @@ status_windows() {
       echo "To set up: $PROG install"
     else
       echo "Windows VM '$INSTANCE' not configured."
+      # A directory with no settings is the debris of an interrupted create or
+      # remove — say which command clears it, because nothing else will.
+      if [[ -d $RUNTIME_DIR && ! -L $RUNTIME_DIR ]]; then
+        echo "Its directory is still there with no settings: $PROG remove $INSTANCE clears it."
+      fi
       echo "To create: $PROG create $INSTANCE"
     fi
     exit 1
@@ -2647,7 +2739,7 @@ __priv)
     echo "$PROG: unknown privileged action" >&2
     exit 1
   }
-  with_vm_lock "__priv_${action}" "$@"
+  run_priv "$action" "$@"
   ;;
 --install | install-exe)
   # osw --install <file.exe> --instance <name>: stage the installer in the
