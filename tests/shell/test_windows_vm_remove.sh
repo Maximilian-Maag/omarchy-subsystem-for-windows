@@ -25,8 +25,12 @@ ENGINE="$ROOT/bin/omarchy-subsystem-for-windows"
 
 fixture() {
   : >"$GUM_LOG"
-  mkdir -p "$OMARCHY_WINDOWS_DIR/instances/work"
-  printf 'VERSION=11\nINTERNET=on\n' >"$OMARCHY_WINDOWS_DIR/instances/work/instance.conf"
+  mkdir -p "$OMARCHY_WINDOWS_DIR/instances/work" "$HOME/.config/windows"
+  printf 'VERSION=11\nRAM=4G\nCORES=2\nDISK=64G\nTZ=UTC\nINTERNET=on\nWEB_PORT=8006\nRDP_PORT=3389\nUSB=off\nGPU=off\nAUDIO=off\n' \
+    >"$OMARCHY_WINDOWS_DIR/instances/work/instance.conf"
+  # A created instance has credentials; removal needs them only when it has to
+  # rebuild a missing compose first, which the leftover-temp case below does.
+  printf 'USERNAME=docker\nPASSWORD=admin\n' >"$HOME/.config/windows/credentials-work"
   mkdir -p "$HOME/.windows-work"
 }
 
@@ -74,3 +78,44 @@ grep -q "Unknown option" <<<"$out" || fail "an unknown option names itself: $out
 [[ -s $GUM_LOG ]] && fail "an unknown option reached the confirmation prompt"
 [[ -d $HOME/.windows-work ]] || fail "an unknown option removed the VM's user files"
 pass "an unknown option is refused and changes nothing"
+
+# --- an interrupted remove leaves a directory, and remove clears it -----------
+# The settings and compose are written in that order and deleted last, so a writer
+# killed in between leaves an instance directory with nothing in it. `instances`
+# does not list it, so `remove` is the only command that can reach it — and it
+# must, or the debris is root-owned files a user has to delete by hand.
+: >"$GUM_LOG"
+mkdir -p "$OMARCHY_WINDOWS_DIR/instances/left"
+set +e
+out=$(bash "$ENGINE" remove --yes left 2>&1)
+rc=$?
+set -e
+[[ $rc == 0 ]] || fail "remove --yes clears a leftover instance directory (rc $rc): $out"
+[[ -d $OMARCHY_WINDOWS_DIR/instances/left ]] && fail "the leftover directory was left behind"
+grep -q "runtime directory" <<<"$out" || fail "clearing debris says what it is doing: $out"
+grep -q "left alone" <<<"$out" || fail "clearing debris says its disk was not touched: $out"
+pass "an instance directory with no settings is cleared by remove, not stranded"
+
+# --- a temp file a killed write left does not strand the directory ------------
+# rmdir only succeeds on an empty directory, so a .compose.XXXXXX temp left by an
+# interrupted write used to survive removal and keep the directory alive.
+fixture
+printf 'name: work\n' >"$OMARCHY_WINDOWS_DIR/instances/work/.compose.AbC123"
+set +e
+out=$(bash "$ENGINE" remove --yes work 2>&1)
+rc=$?
+set -e
+[[ $rc == 0 ]] || fail "remove --yes clears an instance whose writer left a temp (rc $rc): $out"
+[[ -d $OMARCHY_WINDOWS_DIR/instances/work ]] && fail "a leftover temp kept the instance directory alive"
+pass "a temp file left by a killed write does not keep the directory alive"
+
+# --- status names the way out of a stranded directory ------------------------
+mkdir -p "$OMARCHY_WINDOWS_DIR/instances/left"
+set +e
+out=$(bash "$ENGINE" status left 2>&1)
+rc=$?
+set -e
+[[ $rc == 1 ]] || fail "status on a stranded directory is still 'not configured' (rc $rc): $out"
+grep -q "remove left clears it" <<<"$out" ||
+  fail "status names the command that clears a stranded directory: $out"
+pass "status names the way out of a stranded instance directory"

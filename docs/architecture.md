@@ -198,6 +198,19 @@ guest's clock without saying so. Without credentials the rebuild refuses and
 names the command that recreates the machine, because a compose with a guessed
 password is a different machine wearing this one's name.
 
+**Clearing what no instance owns.** A `remove` interrupted between its writes, or
+a create killed before its settings landed, leaves a runtime directory with no
+`instance.conf` in it. Nothing lists it, so `remove` is the only command that can
+reach it, and until now the only way out was `rm -rf` by hand on a root-owned
+directory. `remove` clears it through `__priv_clear_runtime`: no lock, because
+the lock belongs to a machine and this is not one; a refusal if a container still
+exists; a refusal if the storage anchor still holds files, because settings-less
+storage cannot prove whose data it is; otherwise the anchors are unmounted and the
+directory emptied depth-first — `rmdir` alone cannot clear the temp file a killed
+writer left, and failing quietly there is what stranded directories in the first
+place. `status` names the command for a stranded directory instead of only saying
+"not configured".
+
 `tests/shell/test_windows_vm_instances.sh` removes the compose from a created
 instance and asserts the rebuilt file is byte-identical to the original, and that
 a rebuild with no credentials writes nothing.
