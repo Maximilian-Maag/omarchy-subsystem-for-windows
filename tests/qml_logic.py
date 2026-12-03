@@ -62,11 +62,15 @@ with tempfile.TemporaryDirectory(prefix="osw-qml-") as directory:
     # path so a missing stub fails as a command-not-found instead.
     stubs = harness / "stubs"
     stubs.mkdir()
-    stub = stubs / "omarchy-subsystem-for-windows"
-    stub.write_text("#!/bin/sh\nexit 0\n")
-    stub.chmod(0o755)
-    if os.access(stub, os.X_OK) is False:
-        raise SystemExit("the engine stub is not executable; the harness would fall through to the host's command")
+    # Both names: install.sh installs the long one and the `osw` alias beside it,
+    # and the panel calls `osw`, so a stub for one alone would not be the command
+    # the panel asks for.
+    for name in ("osw", "omarchy-subsystem-for-windows"):
+        stub = stubs / name
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        if os.access(stub, os.X_OK) is False:
+            raise SystemExit("the engine stub is not executable; the harness would fall through to the host's command")
     env["PATH"] = f"{stubs}:/usr/bin:/bin"
 
     runtime = harness / "runtime"

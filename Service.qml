@@ -77,7 +77,7 @@ Item {
   function run(args, onDone) {
     if (busy) return false
     progress = ""
-    action.command = ["omarchy-subsystem-for-windows"].concat(args)
+    action.command = ["osw"].concat(args)
     action.onExit = onDone
     action.running = true
     return true
@@ -88,8 +88,8 @@ Item {
   Process {
     id: probe
     command: ["sh", "-c",
-      "command -v omarchy-subsystem-for-windows >/dev/null 2>&1 || { echo NOT_INSTALLED; exit 0; }; " +
-      "omarchy-subsystem-for-windows instances --json"]
+      "command -v osw >/dev/null 2>&1 || { echo NOT_INSTALLED; exit 0; }; " +
+      "osw instances --json"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.apply(text)

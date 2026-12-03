@@ -9,6 +9,7 @@ and settings. This repository packages the engine as an Omarchy plugin.
 | Plugin id | `maximilian-maag.subsystem-for-windows` |
 | Kind | `bar-widget` — entry point `Panel.qml` |
 | Licence | MIT |
+| Call it | `osw` — installed beside the long name, which still works |
 | Requires | x86_64 host with KVM, Docker with the compose plugin, polkit **with an authentication agent**, `xfreerdp3` |
 | Elevates | `install.sh` writes a root-owned copy to `/usr/local/bin`; the engine re-executes itself through `pkexec` for privileged actions |
 
@@ -48,7 +49,7 @@ belong to the user, so run the script as yourself rather than through `sudo`.
 `--uninstall` removes them again, and it leaves the engine alone if the file on
 PATH differs from this
 checkout, so an unrelated command with the same name is never deleted. Instances
-are not touched: `omarchy-subsystem-for-windows remove <name>` disposes of one.
+are not touched: `osw remove <name>` disposes of one.
 
 ## Bar widget
 
@@ -148,7 +149,7 @@ so it also works without the widget: it asks in a terminal with `gum`, or says
 that there are no machines yet. From a shell the same thing is
 
 ```bash
-omarchy-subsystem-for-windows --install ~/Downloads/Setup.exe --instance work
+osw --install ~/Downloads/Setup.exe --instance work
 ```
 
 ## Requirements
@@ -167,17 +168,17 @@ The command refuses to run on a non-x86_64 host before it defines anything.
 ## Commands
 
 ```bash
-omarchy-subsystem-for-windows install                  # set up the default VM
-omarchy-subsystem-for-windows create work --version 11 --ram 8G --cores 4
-omarchy-subsystem-for-windows create offline --no-internet --start
-omarchy-subsystem-for-windows instances [--json]       # list the VMs
-omarchy-subsystem-for-windows config work ram=16G      # change a setting
-omarchy-subsystem-for-windows launch work              # start if needed, connect
-omarchy-subsystem-for-windows relaunch work            # stop, then launch again
-omarchy-subsystem-for-windows stop work
-omarchy-subsystem-for-windows status work
-omarchy-subsystem-for-windows remove work             # ask, then delete it
-omarchy-subsystem-for-windows remove --yes work       # no prompt (the panel's path)
+osw install                          # set up the default VM
+osw create work --version 11 --ram 8G --cores 4
+osw create offline --no-internet --start
+osw instances [--json]               # list the VMs
+osw config work ram=16G              # change a setting
+osw launch work                      # start if needed, connect
+osw relaunch work                    # stop, then launch again
+osw stop work
+osw status work
+osw remove work                      # ask, then delete it
+osw remove --yes work                # no prompt (the panel's path)
 ```
 
 `launch` starts the VM when it is not running, waits for the RDP port, and opens
@@ -190,8 +191,8 @@ says so. `--keep-alive` leaves the VM running after the session ends.
 Guest audio needs two things, and neither is on by default:
 
 ```bash
-omarchy-subsystem-for-windows config work audio=on   # give the guest a sound card
-omarchy-subsystem-for-windows stop work && omarchy-subsystem-for-windows launch work
+osw config work audio=on   # give the guest a sound card
+osw stop work && osw launch work
 ```
 
 `audio=on` makes the image attach an HDA sound device to the guest. The RDP

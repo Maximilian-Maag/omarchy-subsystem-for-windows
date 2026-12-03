@@ -647,7 +647,7 @@ Panel {
       if (buttonCode === Qt.RightButton) {
         root.close()
         Quickshell.execDetached(["uwsm-app", "--", "foot", "-e",
-          "omarchy-subsystem-for-windows", "install"])
+          "osw", "install"])
       } else {
         root.toggle()
       }
@@ -789,7 +789,7 @@ Panel {
           visible: root.inList && vm.count === 0
           wrapMode: Text.WordWrap
           text: !vm.installed
-            ? "omarchy-subsystem-for-windows is not on PATH. Run ./install.sh in the checkout."
+            ? "osw is not on PATH. Run ./install.sh in the checkout."
             : (root.mode === "exe"
               ? "No Windows machine to run it on yet. Create one from the panel first."
               : "No instances yet. New machine creates one.")

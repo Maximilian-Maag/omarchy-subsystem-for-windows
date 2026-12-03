@@ -242,5 +242,6 @@ else
 fi
 
 echo ""
-echo "Done. Try:  $COMMAND_NAME status   /   $COMMAND_NAME instances"
+echo "Done. Try:  osw status   /   osw instances"
 echo "Re-run this script after 'git pull' to update the copied engine."
+echo "The command is \`osw\`; \`$COMMAND_NAME\` still works and stays on PATH."
