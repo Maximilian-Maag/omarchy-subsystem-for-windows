@@ -12,6 +12,10 @@
 # omarchy:subcommand=remove [--yes] [name] — Remove a VM and its data
 # omarchy:requires-sudo=true
 
+# The name a person types. The long form stays installed beside it and stays in
+# every path — only what the shell prints, and what a person reads, says `osw`.
+PROG=osw
+
 # The VM is an x86_64 Windows guest under KVM, which only an x86_64 host runs.
 if ! omarchy-hw-x86; then
   echo "Windows VM needs an x86_64 machine (it runs an x86_64 guest under KVM)." >&2
@@ -156,7 +160,7 @@ priv() {
   fi
   local target
   target=$(priv_target) || {
-    echo "omarchy-subsystem-for-windows: refusing to run a non-root-owned command as root" >&2
+    echo "$PROG: refusing to run a non-root-owned command as root" >&2
     return 1
   }
   # The instance name travels with the action so the elevated process selects
@@ -253,7 +257,7 @@ valid_priv_action() {
 select_instance() {
   local name="${1:-default}"
   valid_instance_name "$name" || {
-    echo "omarchy-subsystem-for-windows: invalid instance name: $name" >&2
+    echo "$PROG: invalid instance name: $name" >&2
     return 2
   }
   INSTANCE=$name
@@ -326,7 +330,7 @@ resolve_caller() {
 
   if ((EUID == 0)); then
     [[ ${PKEXEC_UID:-} =~ ^[0-9]{1,10}$ ]] && ((10#$PKEXEC_UID > 0)) || {
-      echo "omarchy-subsystem-for-windows: cannot identify the user who authorized this action" >&2
+      echo "$PROG: cannot identify the user who authorized this action" >&2
       return 1
     }
     CALLER_UID=$((10#$PKEXEC_UID))
@@ -335,12 +339,12 @@ resolve_caller() {
   fi
 
   entry=$(getent passwd "$CALLER_UID") || {
-    echo "omarchy-subsystem-for-windows: no account exists for uid $CALLER_UID" >&2
+    echo "$PROG: no account exists for uid $CALLER_UID" >&2
     return 1
   }
   IFS=: read -r _ _ _ CALLER_GID _ CALLER_HOME _ <<<"$entry"
   [[ $CALLER_GID =~ ^[0-9]+$ && $CALLER_HOME == /* && -d $CALLER_HOME ]] || {
-    echo "omarchy-subsystem-for-windows: invalid home directory for uid $CALLER_UID" >&2
+    echo "$PROG: invalid home directory for uid $CALLER_UID" >&2
     return 1
   }
 
@@ -352,14 +356,14 @@ resolve_caller() {
   fi
   canonical=$(realpath -e -- "$CALLER_HOME" 2>/dev/null) || return 1
   [[ $canonical == "$CALLER_HOME" ]] || {
-    echo "omarchy-subsystem-for-windows: refusing a home directory reached through a symlink" >&2
+    echo "$PROG: refusing a home directory reached through a symlink" >&2
     return 1
   }
 
   if ((EUID == 0)); then
     owner=$(stat -Lc '%u' "$CALLER_HOME") || return 1
     [[ $owner == "$CALLER_UID" ]] || {
-      echo "omarchy-subsystem-for-windows: caller does not own $CALLER_HOME" >&2
+      echo "$PROG: caller does not own $CALLER_HOME" >&2
       return 1
     }
     # The user must not be able to rename or replace their home while root is
@@ -369,7 +373,7 @@ resolve_caller() {
       owner=$(stat -Lc '%u' "$parent") || return 1
       mode=$(stat -Lc '%a' "$parent") || return 1
       [[ $owner == 0 ]] && ! ((8#$mode & 022)) || {
-        echo "omarchy-subsystem-for-windows: unsafe writable parent in home path: $parent" >&2
+        echo "$PROG: unsafe writable parent in home path: $parent" >&2
         return 1
       }
       [[ $parent == / ]] && break
@@ -457,7 +461,7 @@ prepare_runtime_tree() {
   owner=$(boundary_owner)
   if ((EUID == 0)); then
     is_production_runtime || {
-      echo "omarchy-subsystem-for-windows: refusing a non-standard privileged runtime path" >&2
+      echo "$PROG: refusing a non-standard privileged runtime path" >&2
       return 1
     }
     # Check the nearest existing ancestor before mkdir can follow anything.
@@ -466,7 +470,7 @@ prepare_runtime_tree() {
     while [[ ! -e $probe && ! -L $probe ]]; do probe=$(dirname -- "$probe"); done
     while :; do
       assert_boundary_dir "$probe" 0 || {
-        echo "omarchy-subsystem-for-windows: unsafe runtime parent: $probe" >&2
+        echo "$PROG: unsafe runtime parent: $probe" >&2
         return 1
       }
       [[ $probe == / ]] && break
@@ -481,11 +485,11 @@ prepare_runtime_tree() {
     local instances_parent="$RUNTIME_BASE/instances"
     if [[ ! -e $instances_parent && ! -L $instances_parent ]]; then
       prepare_boundary_component "$RUNTIME_BASE" "$(dirname -- "$RUNTIME_BASE")" "$owner" 0755 || {
-        echo "omarchy-subsystem-for-windows: unsafe VM mount boundary" >&2
+        echo "$PROG: unsafe VM mount boundary" >&2
         return 1
       }
       prepare_boundary_component "$instances_parent" "$RUNTIME_BASE" "$owner" 0755 || {
-        echo "omarchy-subsystem-for-windows: unsafe VM mount boundary" >&2
+        echo "$PROG: unsafe VM mount boundary" >&2
         return 1
       }
     fi
@@ -511,19 +515,19 @@ prepare_runtime_tree() {
   prepare_boundary_component "$RUNTIME_DIR" "$runtime_parent" "$owner" 0755 &&
     prepare_boundary_component "$MOUNT_ROOT" "$RUNTIME_DIR" "$owner" 0711 &&
     prepare_boundary_component "$USERS_DIR" "$MOUNT_ROOT" "$owner" 0711 || {
-    echo "omarchy-subsystem-for-windows: unsafe VM mount boundary" >&2
+    echo "$PROG: unsafe VM mount boundary" >&2
     return 1
   }
   # A named instance's anchor sits one level deeper, below the caller's uid
   # directory, which must exist as a verified boundary before it is created.
   if [[ $INSTANCE != default ]]; then
     prepare_boundary_component "$USERS_DIR/$CALLER_UID" "$USERS_DIR" "$owner" 0711 || {
-      echo "omarchy-subsystem-for-windows: unsafe VM mount boundary" >&2
+      echo "$PROG: unsafe VM mount boundary" >&2
       return 1
     }
   fi
   prepare_boundary_component "$CALLER_DATA_ROOT" "$(dirname -- "$CALLER_DATA_ROOT")" "$owner" 0711 || {
-    echo "omarchy-subsystem-for-windows: unsafe VM mount boundary" >&2
+    echo "$PROG: unsafe VM mount boundary" >&2
     return 1
   }
 }
@@ -535,13 +539,13 @@ prepare_runtime_tree() {
 open_mount_source() {
   local path="$1" label="$2" fd record uid identity
   [[ -d $path ]] || {
-    echo "omarchy-subsystem-for-windows: $label source is not a directory: $path" >&2
+    echo "$PROG: $label source is not a directory: $path" >&2
     return 1
   }
   # Appending /. makes a directory-to-FIFO swap fail with ENOTDIR instead of
   # leaving the privileged helper blocked while opening an attacker-held pipe.
   exec {fd}<"$path/." || {
-    echo "omarchy-subsystem-for-windows: cannot open $label source: $path" >&2
+    echo "$PROG: cannot open $label source: $path" >&2
     return 1
   }
   [[ -d /proc/$BASHPID/fd/$fd ]] || {
@@ -555,7 +559,7 @@ open_mount_source() {
   IFS='|' read -r uid identity <<<"$record"
   [[ $uid == "$CALLER_UID" ]] || {
     exec {fd}<&-
-    echo "omarchy-subsystem-for-windows: $label source must be a directory owned by uid $CALLER_UID" >&2
+    echo "$PROG: $label source must be a directory owned by uid $CALLER_UID" >&2
     return 1
   }
   OPENED_MOUNT_FD=$fd
@@ -628,26 +632,26 @@ pinned_tree_contains() {
 validate_pinned_sources_disjoint() {
   local storage_fd="$1" storage_id="$2" shared_fd="$3" shared_id="$4" rc
   if [[ $storage_id == "$shared_id" ]]; then
-    echo "omarchy-subsystem-for-windows: storage and shared must be different directories" >&2
+    echo "$PROG: storage and shared must be different directories" >&2
     return 1
   fi
   if pinned_dir_contains "$storage_id" "$shared_fd"; then
-    echo "omarchy-subsystem-for-windows: shared directory must not be inside storage" >&2
+    echo "$PROG: shared directory must not be inside storage" >&2
     return 1
   else
     rc=$?
     ((rc == 1)) || {
-      echo "omarchy-subsystem-for-windows: could not verify storage/shared ancestry" >&2
+      echo "$PROG: could not verify storage/shared ancestry" >&2
       return 1
     }
   fi
   if pinned_dir_contains "$shared_id" "$storage_fd"; then
-    echo "omarchy-subsystem-for-windows: storage directory must not be inside shared" >&2
+    echo "$PROG: storage directory must not be inside shared" >&2
     return 1
   else
     rc=$?
     ((rc == 1)) || {
-      echo "omarchy-subsystem-for-windows: could not verify storage/shared ancestry" >&2
+      echo "$PROG: could not verify storage/shared ancestry" >&2
       return 1
     }
   fi
@@ -695,13 +699,13 @@ removal_trees_disjoint() {
     "$shared_fd:$storage_fd:storage below shared source"; do
     IFS=: read -r scan_root_fd scan_needle_fd scan_label <<<"$scan"
     if pinned_tree_contains "$scan_root_fd" "$scan_needle_fd"; then
-      echo "omarchy-subsystem-for-windows: refusing removal: $scan_label" >&2
+      echo "$PROG: refusing removal: $scan_label" >&2
       rc=1
       break
     else
       scan_rc=$?
       if ((scan_rc != 1)); then
-        echo "omarchy-subsystem-for-windows: removal containment scan failed or timed out" >&2
+        echo "$PROG: removal containment scan failed or timed out" >&2
         rc=1
         break
       fi
@@ -722,7 +726,7 @@ prepare_mount_anchor() {
   if mountpoint -q -- "$path" 2>/dev/null; then return 0; fi
   prepare_boundary_component "$path" "$CALLER_DATA_ROOT" "$owner" 0700 || return 1
   [[ -z $(find "$path" -mindepth 1 -print -quit) ]] || {
-    echo "omarchy-subsystem-for-windows: refusing to hide data below mount anchor: $path" >&2
+    echo "$PROG: refusing to hide data below mount anchor: $path" >&2
     return 1
   }
 }
@@ -745,7 +749,7 @@ bind_mount_leaf() {
   MOUNT_LEAF_NEW=0
   if mountpoint -q -- "$stable" 2>/dev/null; then
     mounted_leaf_matches "$stable" "$identity" || {
-      echo "omarchy-subsystem-for-windows: protected mount at $stable no longer matches its home source" >&2
+      echo "$PROG: protected mount at $stable no longer matches its home source" >&2
       return 1
     }
     return 0
@@ -761,16 +765,16 @@ bind_mount_leaf() {
     if umount -- "$stable"; then
       MOUNT_LEAF_NEW=0
     else
-      echo "omarchy-subsystem-for-windows: could not roll back unverified bind at $stable" >&2
+      echo "$PROG: could not roll back unverified bind at $stable" >&2
     fi
-    echo "omarchy-subsystem-for-windows: bind verification failed for $stable" >&2
+    echo "$PROG: bind verification failed for $stable" >&2
     return 1
   fi
   mounted_leaf_matches "$stable" "$identity" || {
     if umount -- "$stable"; then
       MOUNT_LEAF_NEW=0
     else
-      echo "omarchy-subsystem-for-windows: could not roll back invalid bind at $stable" >&2
+      echo "$PROG: could not roll back invalid bind at $stable" >&2
     fi
     return 1
   }
@@ -814,7 +818,7 @@ prepare_caller_mounts() {
   if [[ $storage_mode != 700 || $shared_mode != 700 ]]; then
     exec {storage_fd}<&-
     exec {shared_fd}<&-
-    echo "omarchy-subsystem-for-windows: could not make the VM data directories private: $LEGACY_STORAGE is mode ${storage_mode:-unknown}, $LEGACY_SHARED is mode ${shared_mode:-unknown} (expected 700)" >&2
+    echo "$PROG: could not make the VM data directories private: $LEGACY_STORAGE is mode ${storage_mode:-unknown}, $LEGACY_SHARED is mode ${shared_mode:-unknown} (expected 700)" >&2
     return 1
   fi
 
@@ -888,7 +892,7 @@ rollback_new_caller_mounts() {
   if ((CALLER_MOUNTS_NEW_STORAGE)); then
     if umount -- "$EXPECTED_STORAGE"; then CALLER_MOUNTS_NEW_STORAGE=0; else failed=1; fi
   fi
-  ((failed == 0)) || echo "omarchy-subsystem-for-windows: could not roll back newly created VM mounts" >&2
+  ((failed == 0)) || echo "$PROG: could not roll back newly created VM mounts" >&2
   return "$failed"
 }
 
@@ -1198,15 +1202,15 @@ rewrite_compose_image() {
 ensure_compose_image_pinned() {
   compose_image_pinned && return 0
   assert_compose_trusted || {
-    echo "omarchy-subsystem-for-windows: refusing an untrusted compose file" >&2
+    echo "$PROG: refusing an untrusted compose file" >&2
     return 1
   }
   ((EUID == 0)) || {
-    echo "omarchy-subsystem-for-windows: the saved VM compose names a mutable image and needs an authorized migration" >&2
+    echo "$PROG: the saved VM compose names a mutable image and needs an authorized migration" >&2
     return 1
   }
   rewrite_compose_image || {
-    echo "omarchy-subsystem-for-windows: could not pin the image in the saved compose" >&2
+    echo "$PROG: could not pin the image in the saved compose" >&2
     return 1
   }
   compose_image_pinned
@@ -1250,20 +1254,20 @@ assert_mounts_safe() {
   local storage shared needs_rewrite=0 mounts_prepared=0
   resolve_caller || return 1
   assert_compose_trusted || {
-    echo "omarchy-subsystem-for-windows: refusing an untrusted compose file" >&2
+    echo "$PROG: refusing an untrusted compose file" >&2
     return 1
   }
   storage=$(get_mount_source /storage)
   shared=$(get_mount_source /shared)
 
   [[ $(mount_source_count /storage) == 1 && $(mount_source_count /shared) == 1 ]] || {
-    echo "omarchy-subsystem-for-windows: refusing duplicate or missing VM mounts in the compose" >&2
+    echo "$PROG: refusing duplicate or missing VM mounts in the compose" >&2
     return 1
   }
 
   if compose_mount_pair_is_migratable "$storage" "$shared"; then
     ((EUID == 0)) || {
-      echo "omarchy-subsystem-for-windows: legacy VM data needs an authorized migration" >&2
+      echo "$PROG: legacy VM data needs an authorized migration" >&2
       return 1
     }
     prepare_caller_mounts || return 1
@@ -1274,13 +1278,13 @@ assert_mounts_safe() {
   fi
 
   [[ $storage == "$EXPECTED_STORAGE" && $shared == "$EXPECTED_SHARED" ]] || {
-    echo "omarchy-subsystem-for-windows: refusing unexpected host paths in the compose" >&2
+    echo "$PROG: refusing unexpected host paths in the compose" >&2
     return 1
   }
 
   if ! compose_web_protected; then
     ((EUID == 0)) || {
-      echo "omarchy-subsystem-for-windows: web-console protection needs an authorized migration" >&2
+      echo "$PROG: web-console protection needs an authorized migration" >&2
       return 1
     }
     needs_rewrite=1
@@ -1298,7 +1302,7 @@ assert_mounts_safe() {
     prepare_caller_mounts || return 1
   fi
   mounts_ready || {
-    echo "omarchy-subsystem-for-windows: refusing an unsafe VM mount anchor" >&2
+    echo "$PROG: refusing an unsafe VM mount anchor" >&2
     return 1
   }
 }
@@ -1313,7 +1317,7 @@ ensure_instance_network() {
   docker network create -d bridge \
     -o com.docker.network.bridge.enable_ip_masquerade=false \
     --label omarchy-windows-vm=1 "$NETWORK_NAME" >/dev/null || {
-    echo "omarchy-subsystem-for-windows: could not create the isolated network $NETWORK_NAME" >&2
+    echo "$PROG: could not create the isolated network $NETWORK_NAME" >&2
     return 1
   }
 }
@@ -1397,24 +1401,24 @@ __priv_remove() {
     $(mount_layer_count "$EXPECTED_SHARED") == 1 &&
     $(mount_descendant_count "$EXPECTED_STORAGE") == 0 &&
     $(mount_descendant_count "$EXPECTED_SHARED") == 0 ]] || {
-    echo "omarchy-subsystem-for-windows: refusing removal with unknown or stacked VM mounts" >&2
+    echo "$PROG: refusing removal with unknown or stacked VM mounts" >&2
     return 1
   }
 
   dc down || {
-    echo "omarchy-subsystem-for-windows: could not stop the Windows VM; storage was not deleted" >&2
+    echo "$PROG: could not stop the Windows VM; storage was not deleted" >&2
     return 1
   }
   if docker inspect "$CONTAINER" >/dev/null 2>&1; then
-    echo "omarchy-subsystem-for-windows: Windows container still exists; storage was not deleted" >&2
+    echo "$PROG: Windows container still exists; storage was not deleted" >&2
     return 1
   fi
   docker info >/dev/null 2>&1 || {
-    echo "omarchy-subsystem-for-windows: cannot verify Docker state; storage was not deleted" >&2
+    echo "$PROG: cannot verify Docker state; storage was not deleted" >&2
     return 1
   }
   mounts_ready || {
-    echo "omarchy-subsystem-for-windows: VM mount identity changed during removal" >&2
+    echo "$PROG: VM mount identity changed during removal" >&2
     return 1
   }
   removal_trees_disjoint || return 1
@@ -1449,12 +1453,12 @@ preflight_user_mount_source() {
   uid=$(id -u)
   if [[ -L $path ]]; then
     [[ -d $path ]] || {
-      echo "omarchy-subsystem-for-windows: $label is a broken or non-directory symlink: $path" >&2
+      echo "$PROG: $label is a broken or non-directory symlink: $path" >&2
       return 1
     }
   elif [[ -e $path ]]; then
     [[ -d $path ]] || {
-      echo "omarchy-subsystem-for-windows: $label is not a directory: $path" >&2
+      echo "$PROG: $label is not a directory: $path" >&2
       return 1
     }
   else
@@ -1462,7 +1466,7 @@ preflight_user_mount_source() {
   fi
   owner=$(stat -Lc '%u' -- "$path") || return 1
   [[ $owner == "$uid" ]] || {
-    echo "omarchy-subsystem-for-windows: $label must be owned by uid $uid: $path" >&2
+    echo "$PROG: $label must be owned by uid $uid: $path" >&2
     return 1
   }
 }
@@ -1483,7 +1487,7 @@ prepare_user_mount_sources() {
   storage_id=$(stat -Lc '%d:%i' -- "$storage") || return 1
   shared_id=$(stat -Lc '%d:%i' -- "$shared") || return 1
   [[ $storage_id != "$shared_id" ]] || {
-    echo "omarchy-subsystem-for-windows: storage and shared must be different directories" >&2
+    echo "$PROG: storage and shared must be different directories" >&2
     return 1
   }
   chmod u=rwx,go=,a-s -- "$storage" "$shared"
@@ -1542,7 +1546,7 @@ allocate_port_pair() {
     printf '%s %s\n' "$web" "$rdp"
     return 0
   done
-  echo "omarchy-subsystem-for-windows: no free web/RDP port pair left in 8006-8099 / 3389-3479" >&2
+  echo "$PROG: no free web/RDP port pair left in 8006-8099 / 3389-3479" >&2
   return 1
 }
 
@@ -1637,7 +1641,7 @@ migrate_legacy_compose() {
   # it never consumes volume paths from this user-owned legacy file.
   if ! write_compose "$ram" "$cores" "$disk" "$username" "$password" "$tz"; then
     echo "Could not migrate the existing configuration automatically." >&2
-    echo "Re-run: omarchy-subsystem-for-windows install" >&2
+    echo "Re-run: $PROG install" >&2
     return 1
   fi
   rm -f "$LEGACY_COMPOSE_FILE"
@@ -1693,7 +1697,7 @@ install_windows() {
 [Desktop Entry]
 Name=Windows
 Comment=Start Windows VM via Docker and connect with RDP
-Exec=uwsm app -- omarchy-subsystem-for-windows launch
+Exec=uwsm app -- $PROG launch
 Icon=windows
 Terminal=false
 Type=Application
@@ -1872,7 +1876,7 @@ EOF
   echo ""
   echo "Once finished, launch 'Windows' via Super + Space"
   echo ""
-  echo "To stop the VM: omarchy-subsystem-for-windows stop"
+  echo "To stop the VM: $PROG stop"
   echo ""
 }
 
@@ -1936,7 +1940,7 @@ add_samba_alias() {
 launch_windows() {
   if ! migrate_legacy_compose; then
     if [[ ! -f $COMPOSE_FILE ]]; then
-      echo "Windows VM not configured. Please run: omarchy-subsystem-for-windows install"
+      echo "Windows VM not configured. Please run: $PROG install"
       exit 1
     fi
   fi
@@ -1956,7 +1960,7 @@ launch_windows() {
   if ! priv up_wait; then
     echo "❌ Windows has not finished booting. The VM is still running."
     echo "   Watch it at: http://127.0.0.1:$WEB_PORT"
-    echo "   Then try again, or check: omarchy-subsystem-for-windows status"
+    echo "   Then try again, or check: $PROG status"
     # The desktop entry has no terminal, and a first install spends far longer
     # inside Windows Setup than the readiness bound allows, so a timeout here
     # means "still booting" rather than "nothing happened".
@@ -1975,7 +1979,7 @@ launch_windows() {
     "Connecting to Windows VM" \
     "" \
     "The session opens in the background" \
-    "To stop the VM: omarchy-subsystem-for-windows stop"
+    "To stop the VM: $PROG stop"
 
   # FreeRDP 3 tries Kerberos before NTLM for NLA, and krb5 ships /etc/krb5.conf
   # as the MIT sample with default_realm = ATHENA.MIT.EDU. Every connect then
@@ -2039,7 +2043,7 @@ launch_windows() {
   # any other, so new flags belong in RDP_ARGS above.
   local args_file suffix=""
   args_file=$(mktemp "$HOME/.config/windows/rdp-args.XXXXXX") || {
-    echo "omarchy-subsystem-for-windows: could not create the RDP argument file" >&2
+    echo "$PROG: could not create the RDP argument file" >&2
     return 1
   }
   chmod 0600 "$args_file"
@@ -2063,7 +2067,7 @@ launch_windows() {
 
   [[ $INSTANCE == default ]] || suffix=" $INSTANCE"
   echo "RDP session started in the background."
-  echo "To stop the VM: omarchy-subsystem-for-windows stop$suffix"
+  echo "To stop the VM: $PROG stop$suffix"
 }
 
 # Apply a configuration change. A container only picks up a new compose when it
@@ -2115,27 +2119,27 @@ install_exe() {
     return 2
   fi
   file=$(realpath -e -- "$file" 2>/dev/null) || {
-    echo "omarchy-subsystem-for-windows: no such file: $1" >&2
+    echo "$PROG: no such file: $1" >&2
     return 2
   }
   valid_installer "$file" || {
-    echo "omarchy-subsystem-for-windows: not a Windows installer (expected a PE .exe or an .msi): $file" >&2
+    echo "$PROG: not a Windows installer (expected a PE .exe or an .msi): $file" >&2
     return 2
   }
 
   migrate_legacy_compose 2>/dev/null || true
   if ! instance_exists; then
     if [[ $INSTANCE == default ]]; then
-      echo "The default Windows VM is not configured. Run: omarchy-subsystem-for-windows install" >&2
+      echo "The default Windows VM is not configured. Run: $PROG install" >&2
     else
-      echo "Windows VM '$INSTANCE' is not configured. Run: omarchy-subsystem-for-windows create $INSTANCE" >&2
+      echo "Windows VM '$INSTANCE' is not configured. Run: $PROG create $INSTANCE" >&2
     fi
     return 2
   fi
 
   local shared base guest_path
   shared=$(instance_shared_dir) || {
-    echo "omarchy-subsystem-for-windows: could not resolve the shared folder" >&2
+    echo "$PROG: could not resolve the shared folder" >&2
     return 2
   }
   mkdir -p -- "$shared" || return 2
@@ -2145,7 +2149,7 @@ install_exe() {
   base=$(basename -- "$file")
   base=${base//[^A-Za-z0-9._-]/_}
   cp -- "$file" "$shared/$base" || {
-    echo "omarchy-subsystem-for-windows: could not copy the installer into $shared" >&2
+    echo "$PROG: could not copy the installer into $shared" >&2
     return 2
   }
   chmod 0644 -- "$shared/$base" 2>/dev/null || true
@@ -2179,7 +2183,7 @@ install_exe() {
   if ! priv up_wait; then
     echo "❌ Windows has not finished booting. The VM is still running."
     echo "   Watch it at: http://127.0.0.1:$WEB_PORT"
-    echo "   Then try again, or check: omarchy-subsystem-for-windows status"
+    echo "   Then try again, or check: $PROG status"
     return 1
   fi
 
@@ -2225,7 +2229,7 @@ install_exe() {
   if [[ $keep_alive == false ]]; then
     priv down && echo "Windows VM stopped."
   else
-    echo "The VM is still running. To stop it: omarchy-subsystem-for-windows stop $INSTANCE"
+    echo "The VM is still running. To stop it: $PROG stop $INSTANCE"
   fi
   return 0
 }
@@ -2251,17 +2255,17 @@ status_windows() {
   if [[ ! -f $COMPOSE_FILE ]]; then
     if [[ $INSTANCE == default ]]; then
       echo "Windows VM not configured."
-      echo "To set up: omarchy-subsystem-for-windows install"
+      echo "To set up: $PROG install"
     else
       echo "Windows VM '$INSTANCE' not configured."
-      echo "To create: omarchy-subsystem-for-windows create $INSTANCE"
+      echo "To create: $PROG create $INSTANCE"
     fi
     exit 1
   fi
 
   if ! CONTAINER_STATUS=$(priv status); then
     echo "Could not query the Windows VM (authorization declined?)."
-    echo "To try again: omarchy-subsystem-for-windows status"
+    echo "To try again: $PROG status"
     exit 1
   fi
 
@@ -2269,7 +2273,7 @@ status_windows() {
   [[ $INSTANCE == default ]] || suffix=" $INSTANCE"
   if [[ -z $CONTAINER_STATUS ]]; then
     echo "Windows VM container not found."
-    echo "To start: omarchy-subsystem-for-windows launch$suffix"
+    echo "To start: $PROG launch$suffix"
   elif [[ $CONTAINER_STATUS = "running" ]]; then
     gum style \
       --border normal \
@@ -2286,11 +2290,11 @@ status_windows() {
       "Web interface: http://127.0.0.1:$WEB_PORT" \
       "RDP available: port $RDP_PORT" \
       "" \
-      "To connect: omarchy-subsystem-for-windows launch$suffix" \
-      "To stop:    omarchy-subsystem-for-windows stop$suffix"
+      "To connect: $PROG launch$suffix" \
+      "To stop:    $PROG stop$suffix"
   else
     echo "Windows VM is stopped (status: $CONTAINER_STATUS)"
-    echo "To start: omarchy-subsystem-for-windows launch$suffix"
+    echo "To start: $PROG launch$suffix"
   fi
 }
 
@@ -2307,7 +2311,7 @@ ensure_instance_desktop() {
 [Desktop Entry]
 Name=Windows ($INSTANCE)
 Comment=Start the Windows $VERSION VM "$INSTANCE" and connect with RDP
-Exec=uwsm app -- omarchy-subsystem-for-windows launch $INSTANCE
+Exec=uwsm app -- $PROG launch $INSTANCE
 Icon=windows
 Terminal=false
 Type=Application
@@ -2340,29 +2344,29 @@ create_windows() {
     --no-internet) internet=off; shift ;;
     --start) start=1; shift ;;
     *)
-      echo "omarchy-subsystem-for-windows: unknown create option: $1" >&2
+      echo "$PROG: unknown create option: $1" >&2
       return 2
       ;;
     esac
   done
 
-  valid_version "$version" || { echo "omarchy-subsystem-for-windows: invalid version: $version" >&2; return 2; }
-  valid_ram "$ram" || { echo "omarchy-subsystem-for-windows: invalid RAM: $ram" >&2; return 2; }
-  valid_cores "$cores" || { echo "omarchy-subsystem-for-windows: invalid cores: $cores" >&2; return 2; }
-  valid_disk "$disk" || { echo "omarchy-subsystem-for-windows: invalid disk: $disk" >&2; return 2; }
-  valid_username "$username" || { echo "omarchy-subsystem-for-windows: invalid username: $username" >&2; return 2; }
-  valid_password "$password" || { echo "omarchy-subsystem-for-windows: invalid password" >&2; return 2; }
-  valid_internet "$internet" || { echo "omarchy-subsystem-for-windows: invalid internet setting" >&2; return 2; }
-  valid_usb "$usb" || { echo "omarchy-subsystem-for-windows: invalid USB list: $usb" >&2; return 2; }
-  valid_toggle "$gpu" || { echo "omarchy-subsystem-for-windows: invalid GPU setting: $gpu" >&2; return 2; }
-  valid_toggle "$audio" || { echo "omarchy-subsystem-for-windows: invalid audio setting: $audio" >&2; return 2; }
+  valid_version "$version" || { echo "$PROG: invalid version: $version" >&2; return 2; }
+  valid_ram "$ram" || { echo "$PROG: invalid RAM: $ram" >&2; return 2; }
+  valid_cores "$cores" || { echo "$PROG: invalid cores: $cores" >&2; return 2; }
+  valid_disk "$disk" || { echo "$PROG: invalid disk: $disk" >&2; return 2; }
+  valid_username "$username" || { echo "$PROG: invalid username: $username" >&2; return 2; }
+  valid_password "$password" || { echo "$PROG: invalid password" >&2; return 2; }
+  valid_internet "$internet" || { echo "$PROG: invalid internet setting" >&2; return 2; }
+  valid_usb "$usb" || { echo "$PROG: invalid USB list: $usb" >&2; return 2; }
+  valid_toggle "$gpu" || { echo "$PROG: invalid GPU setting: $gpu" >&2; return 2; }
+  valid_toggle "$audio" || { echo "$PROG: invalid audio setting: $audio" >&2; return 2; }
   if [[ $gpu == on && ! -d /dev/dri ]]; then
-    echo "omarchy-subsystem-for-windows: GPU acceleration needs /dev/dri, which is missing" >&2
+    echo "$PROG: GPU acceleration needs /dev/dri, which is missing" >&2
     return 2
   fi
 
   if instance_exists; then
-    echo "omarchy-subsystem-for-windows: instance '$name' already exists" >&2
+    echo "$PROG: instance '$name' already exists" >&2
     return 1
   fi
 
@@ -2412,7 +2416,7 @@ create_windows() {
     priv up || return 1
     echo "Started. Monitor installation at http://127.0.0.1:$WEB_PORT"
   else
-    echo "Start it with: omarchy-subsystem-for-windows launch $name"
+    echo "Start it with: $PROG launch $name"
   fi
 }
 
@@ -2455,7 +2459,7 @@ list_instances() {
     fi
   done
   if ((count == 0 && !json)); then
-    echo "No Windows VMs configured. Create one with: omarchy-subsystem-for-windows create <name>"
+    echo "No Windows VMs configured. Create one with: $PROG create <name>"
   fi
 }
 
@@ -2539,11 +2543,11 @@ config_windows() {
     return 1
   }
   write_credentials "$username" "$password" || true
-  echo "Updated '$name'. Restart it to apply: omarchy-subsystem-for-windows stop $name && omarchy-subsystem-for-windows launch $name"
+  echo "Updated '$name'. Restart it to apply: $PROG stop $name && $PROG launch $name"
 }
 
 show_usage() {
-  echo "Usage: omarchy-subsystem-for-windows [command] [instance] [options]"
+  echo "Usage: $PROG [command] [instance] [options]"
   echo ""
   echo "Commands:"
   echo "  install                          Install the default Windows VM (wizard)"
@@ -2568,21 +2572,21 @@ show_usage() {
   echo "  help                             Show this help message"
   echo ""
   echo "Examples:"
-  echo "  omarchy-subsystem-for-windows install                # Set up the default VM"
-  echo "  omarchy-subsystem-for-windows create work --version 11 --ram 8G --cores 4"
-  echo "  omarchy-subsystem-for-windows create offline --no-internet --start"
-  echo "  omarchy-subsystem-for-windows instances              # List all VMs"
-  echo "  omarchy-subsystem-for-windows launch work            # Connect to 'work'"
+  echo "  $PROG install                # Set up the default VM"
+  echo "  $PROG create work --version 11 --ram 8G --cores 4"
+  echo "  $PROG create offline --no-internet --start"
+  echo "  $PROG instances              # List all VMs"
+  echo "  $PROG launch work            # Connect to 'work'"
   echo "  osw --install setup.exe --instance work              # Install a program on 'work'"
-  echo "  omarchy-subsystem-for-windows config work ram=16G    # Change its RAM"
-  echo "  omarchy-subsystem-for-windows stop work              # Shut it down"
+  echo "  $PROG config work ram=16G    # Change its RAM"
+  echo "  $PROG stop work              # Shut it down"
 }
 
 # Main command dispatcher
 case "$1" in
 __priv)
   ((EUID == 0)) || {
-    echo "omarchy-subsystem-for-windows __priv must run as root" >&2
+    echo "$PROG __priv must run as root" >&2
     exit 1
   }
   # The instance is the first argument after the action so the privileged
@@ -2597,7 +2601,7 @@ __priv)
     shift 3
   fi
   valid_priv_action "$action" || {
-    echo "omarchy-subsystem-for-windows: unknown privileged action" >&2
+    echo "$PROG: unknown privileged action" >&2
     exit 1
   }
   with_vm_lock "__priv_${action}" "$@"
@@ -2615,14 +2619,14 @@ __priv)
     --stop-after) keep_alive=false; shift ;;
     --install) shift ;;
     -*)
-      echo "omarchy-subsystem-for-windows: unknown install option: $1" >&2
+      echo "$PROG: unknown install option: $1" >&2
       exit 2
       ;;
     *)
       if [[ -z $file ]]; then
         file=$1
       else
-        echo "omarchy-subsystem-for-windows: unexpected argument: $1" >&2
+        echo "$PROG: unexpected argument: $1" >&2
         exit 2
       fi
       shift
@@ -2639,7 +2643,7 @@ install)
 create)
   name="${2:-}"
   [[ -n $name ]] || {
-    echo "usage: omarchy-subsystem-for-windows create <name> [--version V] [--ram N] [--cores N] [--disk N] [--no-internet] [--usb pairs] [--gpu] [--audio] [--start]" >&2
+    echo "usage: $PROG create <name> [--version V] [--ram N] [--cores N] [--disk N] [--no-internet] [--usb pairs] [--gpu] [--audio] [--start]" >&2
     exit 1
   }
   shift

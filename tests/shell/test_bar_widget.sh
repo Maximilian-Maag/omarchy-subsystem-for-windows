@@ -49,7 +49,12 @@ pass "the widget and the manifest agree on the id"
 
 # One source of truth for state.
 grep -qF "instances --json" "$SERVICE" || fail "Service.qml reads instances --json"
-grep -qF "omarchy-subsystem-for-windows" "$SERVICE" || fail "Service.qml calls the engine by name"
+# The name a person types: the long form is installed beside it and stays in
+# paths, but the panel asks for the command the README tells you to run.
+grep -qF "command -v osw" "$SERVICE" || fail "Service.qml does not probe for osw"
+grep -qF 'action.command = ["osw"]' "$SERVICE" || fail "the panel runs a command by another name"
+! grep -qF 'action.command = ["omarchy-subsystem-for-windows"]' "$SERVICE" ||
+  fail "the panel still runs the long name"
 pass "the panel is built from instances --json"
 
 # Every verb the panel offers has to reach the engine, not a reimplementation of
