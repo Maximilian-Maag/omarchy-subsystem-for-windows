@@ -189,9 +189,12 @@ osw remove --yes work                # no prompt (the panel's path)
 ```
 
 `launch` starts the VM when it is not running, waits for the RDP port, and opens
-the session. A session that connected but ended (window closed, logoff, session
-limit) stops the VM; a connection that never succeeded leaves the VM running and
-says so. `--keep-alive` leaves the VM running after the session ends.
+the session. A machine that is still downloading or installing Windows has no
+session to offer yet, so `launch` says so at once and names the console that
+shows the progress rather than waiting out its two-minute bound. A session that
+connected but ended (window closed, logoff, session limit) stops the VM; a
+connection that never succeeded leaves the VM running and says so. `--keep-alive`
+leaves the VM running after the session ends.
 
 ## Sound
 

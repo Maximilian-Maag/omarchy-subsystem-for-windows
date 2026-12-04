@@ -224,6 +224,22 @@ credential failures and transport errors never connected. `test_windows_vm_launc
 covers both sets, and the readiness timeout reports "still booting" without
 stopping the VM.
 
+**A machine that has no guest yet is not waited for.** The container is reported
+`running` while the image is still downloading the installation media and
+installing Windows into a disk, and in that state nothing can answer on the RDP
+port — on a first install it lasts tens of minutes. Polling it for the whole
+two-minute readiness bound was a silence that ended in "did not report ready",
+which reads as a broken button rather than an unfinished install. `up_wait` asks
+the container's own process table (`docker top`, no exec, no extra elevation)
+whether QEMU exists: a normal start brings it up within a second or two, so a
+short grace is allowed and then the action returns at once, naming the instance
+as still being prepared and the console that shows the progress. Once the guest
+exists, the wait announces itself on stdout before polling, because the panel
+shows the engine's last line and a silently waited bound looks dead.
+`test_windows_vm_readiness.sh` pins the grace's length, the number of probes, that
+a machine with no guest is never scanned for a boot line, and that a start which
+is merely slow is still waited for.
+
 **A launch without a terminal still reports failure.** A launcher (desktop entry,
 keybinding) has no terminal to print into, so the failure goes through
 `omarchy-notification-send`. `test_windows_vm_launch.sh` asserts the notification.
