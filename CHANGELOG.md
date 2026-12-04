@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Connect on a machine whose Windows is still being installed looked like a dead
+  button: the container is `running` while the image downloads the installation
+  media and installs Windows, and `launch` spent its whole two-minute readiness
+  bound polling an RDP port nothing could answer on, then reported "did not report
+  ready". `up_wait` now asks the container's own process table whether QEMU exists
+  and, after a five-second grace for a normal start, returns at once with the
+  instance named as still being prepared and the console URL that shows the
+  progress. A boot that is being waited for announces itself on stdout, so the
+  panel shows that the wait is happening instead of the line from before it.
+
 ## [0.3.0] - 2026-12-02
 
 ### Fixed

@@ -1405,6 +1405,18 @@ rdp_confirm() {
 
 rdp_port_ready() { rdp_confirm "$RDP_PORT"; }
 
+# QEMU is the guest. Until it exists the container is only downloading the
+# installation image and installing Windows into a disk, which on a first
+# install lasts tens of minutes; nothing can answer on the RDP port in that
+# state, so the wait below would spend its whole bound polling a closed socket.
+# `docker top` reads the container's process table without entering it, so this
+# costs nothing when Docker access itself is gated.
+guest_running() {
+  local listing
+  listing=$(docker top "$CONTAINER" 2>/dev/null) || return 1
+  grep -q 'qemu-system' <<<"$listing"
+}
+
 # Bring the VM up and wait until the guest reports it booted and its RDP service
 # accepts connections, all under one elevation so polling never prompts again.
 __priv_up_wait() {
@@ -1416,6 +1428,26 @@ __priv_up_wait() {
     ensure_instance_network || return 1
     dc up -d || return 1
   fi
+
+  # A machine that has never booted cannot answer, and waiting for it is the
+  # two-minute silence this used to be: say what is actually happening and let
+  # the caller name the console. A normal start brings QEMU up within a second
+  # or two, so the grace is short — and its length is what the readiness suite
+  # pins, because a machine that is merely slow to start must not be refused.
+  local grace=0
+  until guest_running; do
+    if ((++grace > 5)); then
+      echo "$PROG: '$INSTANCE' is still being prepared (downloading or installing Windows); it has no session to connect to yet." >&2
+      echo "$PROG: watch it at http://127.0.0.1:$WEB_PORT and connect again once Windows has booted." >&2
+      return 1
+    fi
+    sleep 1
+  done
+
+  # Said on stdout before the polling starts: the panel shows the engine's last
+  # line while a command runs, and a bound that is silently waited out reads as
+  # a dead button even when the wait is the right thing to do.
+  echo "Waiting for Windows to finish booting (up to 2 minutes)..."
 
   # docker logs persists across restarts, so anchor the scan to the current
   # start time; an empty --since would match a stale "started successfully".
