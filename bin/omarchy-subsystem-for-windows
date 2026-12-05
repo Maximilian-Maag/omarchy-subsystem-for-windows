@@ -2100,6 +2100,13 @@ add_samba_alias() {
 }
 
 launch_windows() {
+  # One RDP session per instance: opening the desktop would take it from the app
+  # windows that the hub is holding, and they would vanish mid-edit.
+  if hub_alive; then
+    echo "$PROG: Windows app windows are open; the full desktop would close them." >&2
+    echo "   Close them first: $PROG app stop${INSTANCE:+ $INSTANCE}" >&2
+    return 1
+  fi
   if ! migrate_legacy_compose; then
     if ! instance_exists; then
       echo "Windows VM not configured. Please run: $PROG install"
@@ -2217,16 +2224,19 @@ launch_windows() {
   # 11-12 are normal session endings; anything else means the session never
   # connected and the VM is still up.
   WEB_PORT=$WEB_PORT setsid bash -c '
-    xfreerdp3 "/args-from:file:$1" >/dev/null 2>&1
+    xfreerdp3 "/args-from:file:$1" >/dev/null 2>&1 &
+    child=$!
+    echo "$child" >"$3"
+    wait "$child"
     rc=$?
-    rm -f -- "$1"
+    rm -f -- "$1" "$3"
     case $rc in
     0 | 1 | 2 | 3 | 4 | 5 | 11 | 12) ;;
     *)
       omarchy-notification-send "Windows VM" "RDP connection failed. The VM is still running. Watch it at http://127.0.0.1:$WEB_PORT" >/dev/null 2>&1 || true
       ;;
     esac
-  ' _ "$args_file" >/dev/null 2>&1 &
+  ' _ "$args_file" "$(desktop_pid_file)" >/dev/null 2>&1 &
 
   [[ $INSTANCE == default ]] || suffix=" $INSTANCE"
   echo "RDP session started in the background."
@@ -2396,6 +2406,722 @@ install_exe() {
     echo "The VM is still running. To stop it: $PROG stop $INSTANCE"
   fi
   return 0
+}
+
+# --- a Windows program as a window on the Linux desktop ----------------------
+#
+# RemoteApp (MS-RDPERP; FreeRDP spells it /app:) is what makes one guest program
+# arrive as one managed window instead of a whole desktop. Its limit decides the
+# design here: an RDP connection carries one session, and on Windows a second
+# /app: connection takes that session from the first, so the first program's
+# windows vanish. FreeRDP 3.32 has no way to send a further RAIL_ORDER_EXEC over
+# an open connection (upstream PR #13247 adds one behind +rail-multi-exec, and it
+# is not merged), and mstsc gets its "one workspace, many apps" only from that
+# channel.
+#
+# So an instance has exactly one such connection, called the hub, and the program
+# it publishes is a hidden PowerShell loop. Starting a program means dropping a
+# record into a folder that loop watches: programs it starts belong to the same
+# session, so their windows arrive over the connection that is already open. The
+# folder sits in the instance's shared folder, which the guest already mounts as
+# \\host.lan\Data — the same share `--install` uses, in an apps/ subdirectory of
+# its own.
+
+# Manifests are per user, beside the credentials file and for the same reason:
+# they hold a Windows program path, not root's business, and adding a program
+# must not need an elevation prompt.
+apps_manifest_dir() { printf '%s\n' "$HOME/.config/windows/apps/$INSTANCE"; }
+
+# Everything the connection needs while it is open: the two payloads, the queue,
+# the heartbeat the guest rewrites twice a second, and the client's pid.
+hub_dir() { printf '%s\n' "$HOME/.config/windows/hub/$INSTANCE"; }
+
+valid_app_slug() { [[ $1 =~ ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$ ]]; }
+
+# A program the guest can start: a full Windows path, or a RemoteApp alias of the
+# form ||name. A relative name, a newline or a character cmd treats specially is
+# refused here, where the message can say so, rather than inside Windows.
+valid_guest_path() {
+  # Quoted in a variable: an unquoted pattern makes bash read < and > as
+  # redirections inside [[ ]].
+  local path_re='^[A-Za-z]:\\[^\\/:*?"%<>|]+(\\[^\\/:*?"%<>|]+)*$'
+  local alias_re='^\|\|[A-Za-z0-9._-]+$'
+  [[ $1 != *$'\n'* && $1 != *$'\r'* ]] || return 1
+  [[ $1 =~ $alias_re ]] && return 0
+  [[ $1 =~ $path_re ]]
+}
+
+# Arguments travel as one line of the launch record, so a newline would forge a
+# second field and a carriage return would arrive as part of the value.
+valid_guest_args() { [[ $1 != *$'\n'* && $1 != *$'\r'* ]]; }
+
+# Read a manifest into APP_NAME / APP_EXE / APP_ARGS. Values are data, never
+# shell: the file is parsed key by key and re-validated by the caller.
+read_app_manifest() {
+  local slug=$1 file key value
+  APP_NAME=""
+  APP_EXE=""
+  APP_ARGS=""
+  valid_app_slug "$slug" || return 1
+  file="$(apps_manifest_dir)/$slug.conf"
+  [[ -f $file ]] || return 1
+  while IFS='=' read -r key value; do
+    case $key in
+    NAME) APP_NAME=$value ;;
+    EXE) APP_EXE=$value ;;
+    ARGS) APP_ARGS=$value ;;
+    esac
+  done <"$file"
+  [[ -n $APP_EXE ]] || return 1
+  [[ -n $APP_NAME ]] || APP_NAME=$slug
+}
+
+# The heartbeat is rewritten by the guest loop; a stale one means the guest side
+# is gone even when the client process is still alive, and a missing pid means
+# the client is gone even when a leftover heartbeat says otherwise.
+hub_pid() { cat "$(hub_dir)/hub.pid" 2>/dev/null; }
+
+# The desktop session's client, so the hub can tell whether the one session a
+# Windows client edition has is already taken.
+desktop_pid_file() {
+  if [[ $INSTANCE == default ]]; then
+    printf '%s\n' "$HOME/.config/windows/desktop.pid"
+  else
+    printf '%s\n' "$HOME/.config/windows/desktop-$INSTANCE.pid"
+  fi
+}
+
+desktop_alive() {
+  local pid
+  pid=$(cat "$(desktop_pid_file)" 2>/dev/null) || return 1
+  hub_owns_pid "$pid"
+}
+
+# Is this pid a client of ours? A pid that has been reused by something else is
+# not, and killing it would kill an innocent process.
+hub_owns_pid() {
+  local pid=$1
+  [[ -n $pid ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q 'xfreerdp3'
+}
+
+# The client is up, whatever the guest is doing.
+hub_client_alive() { hub_owns_pid "$(hub_pid)"; }
+
+hub_alive() {
+  local beat now mtime
+  beat="$(hub_dir)/hub.heartbeat"
+  [[ -f $beat ]] || return 1
+  now=$(date +%s)
+  mtime=$(stat -c %Y -- "$beat" 2>/dev/null) || return 1
+  ((now - mtime <= 6)) || return 1
+  hub_client_alive
+}
+
+# Two payloads, two homes, for one reason each. The launcher (osw-hub.vbs) lives in
+# the shared folder, which exists as soon as Windows has its network up — a
+# published program cannot outrun it. The loop (osw-hub.ps1) and the queue live on
+# the redirected drive, which the client mounts for this connection: a FUSE
+# filesystem on the host, so a poll there costs microseconds, while the same poll
+# over SMB costs seconds and made a launch take most of a minute.
+write_hub_payloads() {
+  local share=$1 dir=$2
+  cat >"$share/osw-hub.vbs" <<'HUBVBS'
+' Start the osw hub with no console window of its own: RemoteApp would otherwise
+' show the console as one more window on the desktop. The loop beside this file is
+' copied out of the share first, because the redirected drive it polls is mounted
+' only after the session starts.
+Option Explicit
+Dim shell, fso, here, script, local
+Set fso = CreateObject("Scripting.FileSystemObject")
+Set shell = CreateObject("WScript.Shell")
+here = fso.GetParentFolderName(WScript.ScriptFullName)
+script = fso.BuildPath(here, "osw-hub.ps1")
+local = fso.BuildPath(shell.ExpandEnvironmentStrings("%TEMP%"), "osw-hub.ps1")
+If Not fso.FileExists(script) Then WScript.Quit 1
+On Error Resume Next
+fso.CopyFile script, local, True
+If Err.Number <> 0 Then WScript.Quit 1
+On Error GoTo 0
+shell.Run "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File """ & local & """", 0, False
+HUBVBS
+  cat >"$share/osw-hub.ps1" <<'HUBPS'
+$ErrorActionPreference = 'Continue'
+$root = '\\tsclient\osw'
+$q    = "$root\queue"
+$log  = "$root\hub.log"
+$beat = "$root\hub.heartbeat"
+$alive = "$root\hub.alive"
+
+function Log([string]$m) {
+    $line = '{0} {1}' -f (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss'), $m
+    Add-Content -LiteralPath $log -Value $line -ErrorAction SilentlyContinue
+}
+
+# The drive is mounted shortly after the session starts; wait for it rather than
+# exit, because the launcher has already been published by then.
+$waited = 0
+while (-not (Test-Path -LiteralPath $root)) {
+    Start-Sleep -Milliseconds 500
+    $waited += 500
+    if ($waited -gt 60000) { exit 1 }
+}
+
+# One loop per boot. The alive file holds the loop's own pid, and a pid from this
+# boot that is still running means a loop already serves this drive; a pid from
+# before a reboot never resolves. Clocks are not compared: the guest's clock and
+# the host's are allowed to disagree.
+if (Test-Path -LiteralPath $alive) {
+    $other = 0
+    [void][int]::TryParse(((Get-Content -LiteralPath $alive -ErrorAction SilentlyContinue) -join ''), [ref]$other)
+    if ($other -and $other -ne $PID) {
+        if (Get-Process -Id $other -ErrorAction SilentlyContinue) {
+            Log "hub busy: pid $other owns $alive"
+            exit 0
+        }
+    }
+}
+Set-Content -LiteralPath $alive -Value $PID -ErrorAction SilentlyContinue
+Log "hub start user=$env:USERNAME pid=$PID"
+while ($true) {
+    # The drive belongs to this connection: when it stops existing the client is
+    # gone, and a loop that outlived it would compete with the next connection.
+    if (-not (Test-Path -LiteralPath $root)) { Log 'drive gone'; exit 0 }
+    Set-Content -LiteralPath $beat -Value (Get-Date -Format 'o') -ErrorAction SilentlyContinue
+    foreach ($f in @(Get-ChildItem -LiteralPath $q -Filter '*.launch' -ErrorAction SilentlyContinue)) {
+        # Take the record by renaming it: two loops must never start the same
+        # program after a reconnect re-executes the launcher.
+        $taken = "$($f.FullName).taken"
+        try { Move-Item -LiteralPath $f.FullName -Destination $taken -ErrorAction Stop } catch { continue }
+        if ($f.BaseName -eq 'quit') {
+            Remove-Item -LiteralPath $taken -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $alive -Force -ErrorAction SilentlyContinue
+            Log 'quit'
+            exit 0
+        }
+        $exe = ''
+        $argline = ''
+        foreach ($line in (Get-Content -LiteralPath $taken -ErrorAction SilentlyContinue)) {
+            if ($line -match '^exe=(.*)$') { $exe = $Matches[1] }
+            elseif ($line -match '^args=(.*)$') { $argline = $Matches[1] }
+        }
+        Remove-Item -LiteralPath $taken -Force -ErrorAction SilentlyContinue
+        if (-not $exe) { Log 'skip: empty record'; Set-Content -LiteralPath "$($f.FullName).result" -Value 'error: the record named no program' -ErrorAction SilentlyContinue; continue }
+        # The outcome goes back to the host next to the record: the record being
+        # taken says the loop saw it, not that Windows started anything.
+        try {
+            if ($argline) {
+                Start-Process -FilePath $exe -ArgumentList $argline -ErrorAction Stop
+            } else {
+                Start-Process -FilePath $exe -ErrorAction Stop
+            }
+            Log "launched $exe"
+            Set-Content -LiteralPath "$($f.FullName).result" -Value 'ok' -ErrorAction SilentlyContinue
+        } catch {
+            Log "failed $exe : $($_.Exception.Message)"
+            Set-Content -LiteralPath "$($f.FullName).result" -Value "error: $($_.Exception.Message)" -ErrorAction SilentlyContinue
+        }
+    }
+    Start-Sleep -Milliseconds 250
+}
+HUBPS
+  chmod 0644 "$share/osw-hub.ps1" "$share/osw-hub.vbs"
+  # The loop is copied out of the share by the launcher; a copy beside the queue
+  # is what `osw app` reads when it needs to say what the guest is running.
+  cp -- "$share/osw-hub.ps1" "$dir/osw-hub.ps1" 2>/dev/null || true
+  chmod 0600 "$dir/osw-hub.ps1" 2>/dev/null || true
+}
+
+# The guest runs the launcher from the share, under apps/ so an installer copied in
+# by `--install` never collides with it.
+guest_apps_dir() {
+  local shared
+  shared=$(instance_shared_dir) || return 1
+  printf '%s\n' "$shared/apps"
+}
+
+# The guest user name and password, from the private per-user file first and the
+# compose only when it is readable (sudoless mode), reversing the writer's
+# escaping — the same order launch and install use.
+read_rdp_credentials() {
+  WIN_USER=$(read_credential USERNAME) || WIN_USER=""
+  WIN_PASS=$(read_credential PASSWORD) || WIN_PASS=""
+  if [[ -z $WIN_USER || -z $WIN_PASS ]] && [[ -r $COMPOSE_FILE ]]; then
+    [[ -z $WIN_USER ]] && WIN_USER=$(unescape "$(read_compose_value USERNAME "$COMPOSE_FILE")")
+    [[ -z $WIN_PASS ]] && WIN_PASS=$(unescape "$(read_compose_value PASSWORD "$COMPOSE_FILE")")
+  fi
+  [[ -z $WIN_USER ]] && WIN_USER="docker"
+  [[ -z $WIN_PASS ]] && WIN_PASS="admin"
+}
+
+# A realm-less krb5 config, for the reason spelled out in launch_windows: FreeRDP
+# 3 tries Kerberos before NTLM, and the MIT sample realm costs ~23s per attempt
+# when the guest is not going to answer it.
+use_local_krb5() {
+  KRB5_CONF="$HOME/.config/windows/krb5.conf"
+  [[ $INSTANCE == default ]] || KRB5_CONF="$HOME/.config/windows/krb5-$INSTANCE.conf"
+  mkdir -p "$(dirname "$KRB5_CONF")"
+  if [[ ! -f $KRB5_CONF ]]; then
+    printf '[libdefaults]\n  dns_lookup_kdc = false\n  dns_lookup_realm = false\n' >"$KRB5_CONF"
+  fi
+  export KRB5_CONFIG="$KRB5_CONF"
+}
+
+# Start the hub connection if it is not already open. It publishes wscript.exe,
+# which is a windowless host: a console program here would leave one more window on
+# the desktop, and a ghost of it behind when it exits.
+# A client of ours that the engine no longer tracks — a killed run, a removed pid
+# file — still holds the session, and nothing else can connect while it lives.
+hub_kill_stragglers() {
+  local dir pid
+  dir=$(hub_dir)
+  [[ -n $dir ]] || return 0
+  pkill -f "xfreerdp3 /args-from:file:$dir/" 2>/dev/null || true
+  pid=$(hub_pid)
+  [[ -n $pid ]] && kill "$pid" 2>/dev/null || true
+  rm -f -- "$dir/hub.pid" 2>/dev/null || true
+}
+
+hub_start() {
+  local dir share args_file pid_file i pid
+  if hub_alive; then return 0; fi
+  # A client that is up but has not been heard from yet is given a moment: the
+  # guest loop starts a second or two after the connection, and starting another
+  # client in that window would take the session from it.
+  if hub_client_alive; then
+    for i in $(seq 1 40); do
+      hub_alive && return 0
+      sleep 0.25
+    done
+    kill "$(hub_pid)" 2>/dev/null || true
+    rm -f -- "$(hub_dir)/hub.pid" 2>/dev/null || true
+  fi
+  hub_kill_stragglers
+  if desktop_alive; then
+    # Windows has one interactive session, and a RemoteApp needs a new one: while
+    # the desktop is connected the guest refuses to start a published program.
+    echo "$PROG: Windows is showing its desktop in another window." >&2
+    echo "   Close that window first; one session cannot do both." >&2
+    return 1
+  fi
+
+  if ! instance_exists; then
+    if [[ $INSTANCE == default ]]; then
+      echo "The default Windows VM is not configured. Run: $PROG install" >&2
+    else
+      echo "Windows VM '$INSTANCE' is not configured. Run: $PROG create $INSTANCE" >&2
+    fi
+    return 2
+  fi
+  ensure_compose || return 2
+
+  read_rdp_credentials
+  echo "Starting Windows VM (this may prompt for authorization)..."
+  if ! priv up_wait; then
+    echo "❌ Windows has not finished booting. The VM is still running."
+    echo "   Watch it at: http://127.0.0.1:$WEB_PORT"
+    omarchy-notification-send "Windows VM" "Windows is still booting; no app window was opened." >/dev/null 2>&1 || true
+    return 1
+  fi
+  add_samba_alias
+  share=$(guest_apps_dir) || return 1
+  dir=$(hub_dir)
+  mkdir -p -- "$share" "$dir/queue" || return 1
+  chmod 0755 "$share" 2>/dev/null || true
+  chmod 0700 "$dir" "$dir/queue" 2>/dev/null || true
+  write_hub_payloads "$share" "$dir" || return 1
+  rm -f -- "$dir/hub.heartbeat" "$dir/hub.log" "$dir/hub.alive" 2>/dev/null || true
+  use_local_krb5
+
+  # Same argument file discipline as launch: /p: on the command line would be
+  # readable through /proc for as long as the session is open, so the arguments go
+  # in a 0600 file and /args-from stays the only argument.
+  local -a RDP_ARGS=(
+    "/u:$WIN_USER"
+    "/p:$WIN_PASS"
+    "/v:127.0.0.1:$RDP_PORT"
+    /cert:ignore
+    /clipboard
+    "/sound:sys:alsa"
+    /gfx:AVC444
+    /dynamic-resolution
+    "/title:Windows apps - Omarchy${INSTANCE:+ ($INSTANCE)}"
+    "/wm-class:osw-apps-$INSTANCE"
+    "/drive:osw,$dir"
+    "/app:program:C:\\Windows\\System32\\wscript.exe,cmd:\\\\host.lan\\Data\\apps\\osw-hub.vbs"
+  )
+  args_file=$(mktemp "$dir/rdp-args.XXXXXX") || {
+    echo "$PROG: could not create the RDP argument file" >&2
+    return 1
+  }
+  chmod 0600 "$args_file"
+  printf '%s\n' "${RDP_ARGS[@]}" >"$args_file"
+  pid_file="$dir/hub.pid"
+
+  # Detached, like launch: the command returns while the connection holds the
+  # session open, and the client's own exit removes what it wrote.
+  setsid bash -c '
+    xfreerdp3 "/args-from:file:$1" >/dev/null 2>&1 &
+    child=$!
+    echo "$child" >"$2"
+    wait "$child"
+    rc=$?
+    rm -f -- "$1" "$2"
+    exit $rc
+  ' _ "$args_file" "$pid_file" >/dev/null 2>&1 &
+
+  # The heartbeat is the guest saying "the loop is running", which is later than
+  # the client connecting and earlier than the first record being useful.
+  for i in $(seq 1 120); do
+    hub_alive && return 0
+    sleep 0.5
+  done
+  rm -f -- "$args_file" 2>/dev/null || true
+  pid=$(hub_pid)
+  if [[ -z $pid ]] || ! kill -0 "$pid" 2>/dev/null; then
+    echo "$PROG: the app connection did not open. The VM is still running." >&2
+    echo "   Open it once with: $PROG launch${INSTANCE:+ $INSTANCE}" >&2
+    echo "   and check that Windows allows RemoteApp: $PROG app doctor${INSTANCE:+ --instance $INSTANCE}" >&2
+    omarchy-notification-send -u critical "Windows VM" "The app connection did not open." >/dev/null 2>&1 || true
+    return 1
+  fi
+  echo "$PROG: the guest never reported its launch loop; see $dir/hub.log" >&2
+  return 1
+}
+
+# Start one program over the open connection. The record carries the program and
+# its arguments; the loop deletes it once the program is started, so the record
+# disappearing is the acknowledgement that the window is on its way.
+app_run() {
+  local slug=$1 queue rec tmp i name
+  read_app_manifest "$slug" || {
+    echo "$PROG: no such program in $INSTANCE: $slug" >&2
+    echo "   Add it with: $PROG app add <name> --exe '<C:\\path\\to\\program.exe>'" >&2
+    return 2
+  }
+  name=$APP_NAME
+  # Asked before any VM work: a compose that has to be rebuilt only to be
+  # refused a moment later is worse than a straight answer.
+  if desktop_alive; then
+    echo "$PROG: Windows is showing its desktop in another window." >&2
+    echo "   Close that window first; one session cannot do both." >&2
+    return 1
+  fi
+  hub_start || return 1
+  queue=$(hub_dir)/queue
+  rec="$queue/$(date +%s%N)-$slug.launch"
+  tmp="$rec.tmp"
+  {
+    printf 'exe=%s\n' "$APP_EXE"
+    printf 'args=%s\n' "$APP_ARGS"
+  } >"$tmp" || return 1
+  mv -f -- "$tmp" "$rec" || return 1
+  for i in $(seq 1 60); do
+    [[ ! -e $rec ]] && break
+    sleep 0.25
+  done
+  if [[ -e $rec ]]; then
+    rm -f -- "$rec" 2>/dev/null || true
+    echo "$PROG: Windows did not start $name." >&2
+    tail -n 5 -- "$(hub_dir)/hub.log" 2>/dev/null >&2 || true
+    return 1
+  fi
+  # The loop leaves the outcome beside the record; without it the guest took the
+  # record and said nothing about the program.
+  local result=""
+  for i in $(seq 1 20); do
+    if [[ -f $rec.result ]]; then
+      # Set-Content writes CRLF; the value is compared, so the line ending goes.
+      result=$(tr -d '\r\n' <"$rec.result" 2>/dev/null)
+      break
+    fi
+    sleep 0.1
+  done
+  rm -f -- "$rec.result" 2>/dev/null || true
+  if [[ -z $result || $result == ok ]]; then
+    echo "Opened $name."
+    return 0
+  fi
+  echo "$PROG: Windows could not start $name." >&2
+  echo "   ${result#error: }" >&2
+  echo "   Check the path in: $PROG app list${INSTANCE:+ --instance $INSTANCE}" >&2
+  return 1
+}
+
+# Drop the connection. The Windows programs keep running in the guest's session —
+# a disconnected RDP session, the same thing a closed remote desktop leaves — so
+# they come back with their windows when the connection is opened again.
+app_stop() {
+  local dir pid i queue
+  dir=$(hub_dir)
+  if ! hub_alive; then
+    echo "No Windows app windows are open."
+    return 0
+  fi
+  queue="$dir/queue"
+  mkdir -p -- "$queue" 2>/dev/null || true
+  # The loop exits on this record, which is what lets the guest release the drive
+  # cleanly instead of being cut off.
+  printf 'quit\n' >"$queue/zz-quit.launch" 2>/dev/null || true
+  for i in $(seq 1 40); do
+    hub_alive || break
+    sleep 0.2
+  done
+  pid=$(cat "$dir/hub.pid" 2>/dev/null || true)
+  [[ -n $pid ]] && { kill "$pid" 2>/dev/null; kill -- "-$pid" 2>/dev/null; }
+  rm -f -- "$dir/hub.pid" "$dir/hub.heartbeat" "$dir/hub.alive" "$queue"/*.launch 2>/dev/null || true
+  echo "Closed the Windows app connection. The programs keep running in Windows."
+}
+
+# A Windows path is full of backslashes, which JSON would read as escapes.
+json_escape() {
+  local value=$1
+  value=${value//\\/\\\\}
+  value=${value//\"/\\\"}
+  printf '%s' "$value"
+}
+
+app_list() {
+  local json=${1:-} dir file slug name exe state sep="" first=1
+  dir=$(apps_manifest_dir)
+  if [[ $json == --json ]]; then printf '['; fi
+  if [[ -d $dir ]]; then
+    for file in "$dir"/*.conf; do
+      [[ -e $file ]] || continue
+      slug=$(basename -- "$file" .conf)
+      valid_app_slug "$slug" || continue
+      read_app_manifest "$slug" || continue
+      name=$APP_NAME
+      exe=$APP_EXE
+      if hub_alive; then state=running; else state=stopped; fi
+      if [[ $json == --json ]]; then
+        printf '%s{"slug":"%s","name":"%s","exe":"%s","state":"%s"}' \
+          "$sep" "$(json_escape "$slug")" "$(json_escape "$name")" "$(json_escape "$exe")" "$state"
+        first=0
+      else
+        printf '%-16s %-10s %s\n' "$slug" "$state" "$exe"
+      fi
+      sep=","
+    done
+  fi
+  if [[ $json == --json ]]; then
+    printf ']\n'
+    return 0
+  fi
+  ((first)) && echo "No Windows programs defined. Add one with: $PROG app add <name> --exe '<C:\\path\\to\\program.exe>'"
+  return 0
+}
+
+# The desktop entry is what makes a program reachable from a launcher, and it is
+# owned by the user like the panel's keybinding, so adding a program needs no
+# elevation. The marker lets `app remove` recognise its own file.
+app_desktop_file() { printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/applications/osw-app-$INSTANCE-$1.desktop"; }
+
+app_write_desktop_entry() {
+  local slug=$1 file tmp
+  file=$(app_desktop_file "$slug")
+  mkdir -p -- "$(dirname -- "$file")" || return 1
+  tmp="$file.tmp"
+  {
+    printf '[Desktop Entry]\n'
+    printf 'Type=Application\n'
+    printf 'Name=%s (Windows)\n' "$APP_NAME"
+    printf 'Comment=Runs %s in Windows VM %s\n' "$APP_EXE" "$INSTANCE"
+    printf 'Exec=osw app run %s --instance %s\n' "$slug" "$INSTANCE"
+    printf 'Icon=applications-wine\n'
+    printf 'Terminal=false\n'
+    printf 'X-Omarchy-Plugin: maximilian-maag.subsystem-for-windows\n'
+  } >"$tmp" || return 1
+  chmod 0644 "$tmp"
+  mv -f -- "$tmp" "$file" || return 1
+  command -v update-desktop-database >/dev/null 2>&1 &&
+    update-desktop-database "$(dirname -- "$file")" >/dev/null 2>&1 || true
+  return 0
+}
+
+app_add() {
+  local name=$1 exe=$2 args=$3 slug dir file
+  slug=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9-' '-' | sed -e 's/^-//' -e 's/-$//')
+  valid_app_slug "$slug" || {
+    echo "$PROG: a program needs a name of letters, digits or dashes (got: $name)" >&2
+    return 2
+  }
+  valid_guest_path "$exe" || {
+    echo "$PROG: not a Windows program path: $exe" >&2
+    echo "   Expected a full path (C:\\Program Files\\...\\program.exe) or ||alias." >&2
+    return 2
+  }
+  valid_guest_args "$args" || {
+    echo "$PROG: arguments cannot contain a line break" >&2
+    return 2
+  }
+  if ! instance_exists; then
+    if [[ $INSTANCE == default ]]; then
+      echo "The default Windows VM is not configured. Run: $PROG install" >&2
+    else
+      echo "Windows VM '$INSTANCE' is not configured. Run: $PROG create $INSTANCE" >&2
+    fi
+    return 2
+  fi
+  dir=$(apps_manifest_dir)
+  mkdir -p -- "$dir" || return 1
+  chmod 0700 "$dir" 2>/dev/null || true
+  file="$dir/$slug.conf"
+  APP_NAME=$name
+  APP_EXE=$exe
+  APP_ARGS=$args
+  {
+    printf 'NAME=%s\n' "$name"
+    printf 'EXE=%s\n' "$exe"
+    printf 'ARGS=%s\n' "$args"
+  } >"$file.tmp" || return 1
+  chmod 0600 "$file.tmp" || return 1
+  mv -f -- "$file.tmp" "$file" || return 1
+  app_write_desktop_entry "$slug" || return 0
+  echo "Added $name ($slug). Start it with: $PROG app run $slug${INSTANCE:+ --instance $INSTANCE}"
+}
+
+app_remove() {
+  local slug=$1 file
+  read_app_manifest "$slug" || {
+    echo "$PROG: no such program in $INSTANCE: $slug" >&2
+    return 2
+  }
+  file="$(apps_manifest_dir)/$slug.conf"
+  rm -f -- "$file" || return 1
+  local desktop
+  desktop=$(app_desktop_file "$slug")
+  if [[ -f $desktop ]] && grep -qF 'X-Omarchy-Plugin: maximilian-maag.subsystem-for-windows' -- "$desktop"; then
+    rm -f -- "$desktop"
+    command -v update-desktop-database >/dev/null 2>&1 &&
+      update-desktop-database "$(dirname -- "$desktop")" >/dev/null 2>&1 || true
+  fi
+  echo "Removed $slug."
+}
+
+# Report what the guest needs and whether it has it. The probe is the feature's
+# own mechanism: a RemoteApp that writes a file back over the redirected drive, so
+# a working probe is a working program window, and a failure to appear means
+# RemoteApp itself is refused.
+app_doctor() {
+  local fix=${1:-} dir probe out
+  if ! instance_exists; then
+    echo "Windows VM '$INSTANCE' is not configured." >&2
+    return 2
+  fi
+  ensure_compose || return 2
+  dir=$(hub_dir)
+  mkdir -p -- "$dir" || return 1
+  chmod 0700 "$dir" 2>/dev/null || true
+  mkdir -p -- "$(guest_apps_dir)" || return 1
+
+  if hub_alive; then
+    # A second connection would take the session from the open app windows.
+    echo "$PROG: app windows are open; the probe would close them." >&2
+    echo "   Close them first: $PROG app stop${INSTANCE:+ $INSTANCE}" >&2
+    return 1
+  fi
+  read_rdp_credentials
+  use_local_krb5
+  if ! priv up_wait; then
+    echo "❌ Windows has not finished booting. The VM is still running." >&2
+    return 1
+  fi
+
+  # A one-shot RemoteApp, separate from the hub: it proves the guest starts a
+  # published program at all, which the hub cannot prove by itself.
+  out="$(guest_apps_dir)/doctor.txt"
+  rm -f -- "$out"
+  probe=$(mktemp "$dir/doctor-args.XXXXXX") || return 1
+  chmod 0600 "$probe"
+  {
+    printf '%s\n' "/u:$WIN_USER" "/p:$WIN_PASS" "/v:127.0.0.1:$RDP_PORT" /cert:ignore
+    printf '%s\n' "/wm-class:osw-doctor-$INSTANCE"
+    printf '%s\n' '/app:program:C:\Windows\System32\cmd.exe,cmd:/c (reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v fAllowUnlistedRemotePrograms & ver) > \\host.lan\Data\apps\doctor.txt 2>&1'
+  } >"$probe"
+  # The client stays connected until it is killed, so the probe's file is the
+  # signal to stop waiting rather than a fixed sleep.
+  local probe_pid="$dir/doctor.pid" i
+  rm -f -- "$probe_pid"
+  setsid bash -c 'echo $$ >"$2"; exec xfreerdp3 "/args-from:file:$1" >/dev/null 2>&1' _ "$probe" "$probe_pid" >/dev/null 2>&1 &
+  for i in $(seq 1 120); do
+    [[ -s $out ]] && break
+    sleep 0.25
+  done
+  if [[ -s $probe_pid ]]; then kill "$(cat "$probe_pid")" 2>/dev/null || true; fi
+  rm -f -- "$probe" "$probe_pid"
+
+  if [[ ! -s $out ]]; then
+    echo "RemoteApp is not working on Windows VM '$INSTANCE'." >&2
+    echo "   A published program wrote nothing back, so the guest refused to start it." >&2
+    if [[ $fix == --fix ]]; then
+      install_remoteapp_policy || return 1
+      echo "   Re-run: $PROG app doctor${INSTANCE:+ --instance $INSTANCE}"
+      return 0
+    fi
+    echo "   Fix it with: $PROG app doctor --fix${INSTANCE:+ --instance $INSTANCE}" >&2
+    return 1
+  fi
+  if grep -qi 'fAllowUnlistedRemotePrograms.*0x1' -- "$out"; then
+    echo "RemoteApp is enabled and starts published programs."
+  else
+    echo "RemoteApp starts published programs, but the unlisted-program policy is off." >&2
+    echo "   $PROG app doctor --fix${INSTANCE:+ --instance $INSTANCE} sets it." >&2
+    return 1
+  fi
+  sed -n '1,3p' -- "$out" | sed 's/^/   /'
+  return 0
+}
+
+# Allow any local program to be started as a RemoteApp. It is one machine policy
+# value, and Windows offers no per-user equivalent. It needs elevation inside
+# Windows, which an RDP session cannot get (UAC filters an administrator's token),
+# and an alternate shell is only honoured when the session is new — so the VM is
+# stopped and started, and the command runs before anything else can log on and
+# hold the session.
+install_remoteapp_policy() {
+  local shared base guest_path cmd
+  shared=$(instance_shared_dir) || return 1
+  mkdir -p -- "$shared" || return 1
+  base=osw-remoteapp.bat
+  cat >"$shared/$base" <<'RAILBAT'
+@echo off
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v fAllowUnlistedRemotePrograms /t REG_DWORD /d 1 /f > \\host.lan\Data\osw-remoteapp.txt 2>&1
+echo rc=%errorlevel% >> \\host.lan\Data\osw-remoteapp.txt
+RAILBAT
+  chmod 0644 -- "$shared/$base" 2>/dev/null || true
+  guest_path="\\\\host.lan\\Data\\$base"
+  cmd="cmd /c \"$guest_path\""
+
+  echo "Stopping Windows so the policy can be set before a session exists..."
+  priv down >/dev/null 2>&1 || true
+  if ! priv up_wait; then
+    echo "❌ Windows has not finished booting. The VM is still running." >&2
+    return 1
+  fi
+  add_samba_alias
+  read_rdp_credentials
+  use_local_krb5
+
+  local args
+  args=$(mktemp "$(hub_dir)/policy-args.XXXXXX") || return 1
+  chmod 0600 "$args"
+  {
+    printf '%s\n' "/u:$WIN_USER" "/p:$WIN_PASS" "/v:127.0.0.1:$RDP_PORT" /cert:ignore
+    printf '%s\n' /size:800x600 "/shell:$cmd"
+  } >"$args"
+  timeout 120 xfreerdp3 "/args-from:file:$args" >/dev/null 2>&1 || true
+  rm -f -- "$args"
+
+  if [[ -s $shared/osw-remoteapp.txt ]] && grep -qi 'rc=0' -- "$shared/osw-remoteapp.txt"; then
+    echo "RemoteApp enabled on Windows VM '$INSTANCE'."
+    rm -f -- "$shared/osw-remoteapp.txt"
+    return 0
+  fi
+  echo "$PROG: could not set the RemoteApp policy inside Windows." >&2
+  [[ -s $shared/osw-remoteapp.txt ]] && sed 's/^/   /' -- "$shared/osw-remoteapp.txt" >&2
+  return 1
 }
 
 stop_windows() {
@@ -2727,6 +3453,7 @@ show_usage() {
   echo "                                            --disk N --no-internet"
   echo "                                            --usb 1234:5678 --start"
   echo "                                            --gpu --audio (acceleration)"
+  echo "  app list|add|remove|run|stop     Run a Windows program as a window"
   echo "  --install <file> [options]       Install a .exe or .msi on a VM"
   echo "                                   Options: --instance NAME"
   echo "                                            --args \"<installer args>\""
@@ -2740,6 +3467,7 @@ show_usage() {
   echo "  stop [name]                      Stop a running VM"
   echo "  status [name]                    Show a VM's status"
   echo "  remove [--yes] [name]           Remove a VM and its disk (--yes skips the prompt)"
+  echo "  app doctor [--fix]               Check or enable RemoteApp in a VM"
   echo "  help                             Show this help message"
   echo ""
   echo "Examples:"
@@ -2750,6 +3478,8 @@ show_usage() {
   echo "  $PROG launch work            # Connect to 'work'"
   echo "  osw --install setup.exe --instance work              # Install a program on 'work'"
   echo "  $PROG config work ram=16G    # Change its RAM"
+  echo "  $PROG app add word --exe 'C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE'"
+  echo "  $PROG app run word           # Word as a window on this desktop"
   echo "  $PROG stop work              # Shut it down"
 }
 
@@ -2806,6 +3536,111 @@ __priv)
   done
   select_instance "${inst:-default}" || exit 1
   install_exe "$file" "$args" "$keep_alive" "$silent"
+  ;;
+app)
+  # osw app <add|list|remove|run|stop|doctor> [--instance NAME]
+  # A program is a manifest plus a desktop entry; running one opens the single
+  # connection that carries every app window for this instance.
+  shift
+  sub=${1:-}
+  (($#)) && shift
+  app_args=()
+  app_instance=default
+  while (($#)); do
+    case $1 in
+    --instance)
+      app_instance="${2:-}"
+      shift 2 || shift
+      ;;
+    *)
+      app_args+=("$1")
+      shift
+      ;;
+    esac
+  done
+  select_instance "$app_instance" || exit 1
+  case $sub in
+  list | ls)
+    app_list ${app_args[@]+"${app_args[@]}"}
+    ;;
+  add)
+    name=""
+    exe=""
+    args=""
+    set -- ${app_args[@]+"${app_args[@]}"}
+    while (($#)); do
+      case $1 in
+      --exe)
+        exe="${2:-}"
+        shift 2 || shift
+        ;;
+      --args)
+        args="${2:-}"
+        shift 2 || shift
+        ;;
+      -*)
+        echo "$PROG: unknown app option: $1" >&2
+        exit 2
+        ;;
+      *)
+        if [[ -z $name ]]; then
+          name=$1
+        else
+          echo "$PROG: unexpected argument: $1" >&2
+          exit 2
+        fi
+        shift
+        ;;
+      esac
+    done
+    [[ -n $name ]] || {
+      echo "usage: $PROG app add <name> --exe '<C:\\path\\to\\program.exe>' [--args '<args>']" >&2
+      exit 2
+    }
+    [[ -n $exe ]] || {
+      echo "usage: $PROG app add <name> --exe '<C:\\path\\to\\program.exe>' [--args '<args>']" >&2
+      exit 2
+    }
+    app_add "$name" "$exe" "$args"
+    ;;
+  remove | rm)
+    [[ -n ${app_args[0]:-} ]] || {
+      echo "usage: $PROG app remove <name>" >&2
+      exit 2
+    }
+    app_remove "${app_args[0]}"
+    ;;
+  run | start)
+    [[ -n ${app_args[0]:-} ]] || {
+      echo "usage: $PROG app run <name>" >&2
+      exit 2
+    }
+    app_run "${app_args[0]}"
+    ;;
+  stop | close)
+    app_stop
+    ;;
+  doctor)
+    fix=""
+    [[ ${app_args[0]:-} == --fix ]] && fix=--fix
+    app_doctor "$fix"
+    ;;
+  "" | help | --help | -h)
+    echo "usage: $PROG app <add|list|remove|run|stop|doctor> [--instance NAME]" >&2
+    echo "" >&2
+    echo "  list                      Programs defined for the instance" >&2
+    echo "  add <name> --exe <path>   Define one (a full Windows path, or ||alias)" >&2
+    echo "                            [--args '<args>']" >&2
+    echo "  remove <name>             Forget one and delete its desktop entry" >&2
+    echo "  run <name>                Start it as a window on this desktop" >&2
+    echo "  stop                      Close the app connection" >&2
+    echo "  doctor [--fix]            Check, or enable, RemoteApp in the guest" >&2
+    ;;
+  *)
+    echo "$PROG: unknown app command: $sub" >&2
+    exit 2
+    ;;
+  esac
   ;;
 install)
   select_instance default || exit 1

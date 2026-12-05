@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- Windows programs as desktop windows: `osw app add|list|remove|run|stop|doctor`
+  runs a guest program through RemoteApp (FreeRDP `/app:`) so it arrives as one
+  tiled Hyprland window instead of a whole desktop, and writes a launcher into
+  `~/.local/share/applications` for the program picker.
+  One RDP connection carries one Windows session, and a second `/app:` connection
+  takes that session from the first (FreeRDP 3.32 has no further-launch channel;
+  upstream PR #13247 is unmerged), so an instance has exactly one such connection:
+  its published program is a hidden PowerShell loop, and starting a program is a
+  record dropped into a queue the loop watches, on the connection's own redirected
+  drive. `osw launch` refuses while app windows exist and `osw app run` refuses
+  while the desktop window is open, because the guest has one session to give.
+  `install.sh` writes Hyprland rules for the helper windows such a connection maps.
+
 ### Fixed
 
 - Connect on a machine whose Windows is still being installed looked like a dead
