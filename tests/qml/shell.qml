@@ -3,8 +3,8 @@ import QtQuick
 
 // Drives the bar widget's own decisions without a compositor: which row a key
 // reaches, what Edit and New machine put in the dialog, the exact argument list
-// each button hands the engine, the delete that has to be asked for twice, and
-// that a save is only called saved once the engine said so.
+// each button hands the engine, the delete that only the machine's own typed
+// name confirms, and that a save is only called saved once the engine said so.
 //
 // Keys go through the panel's real dispatcher (PanelKeyCatcher) as signal
 // emissions, so the handler wiring is covered and not just the functions it
@@ -145,29 +145,55 @@ ShellRoot {
       check("and forgets the file", panel.exePath, "")
       panel.service.apply(joined(fixture()))
 
-      console.log("delete asks twice")
+      console.log("delete asks for the machine's name")
       panel.cursor = 1
       var idle = JSON.stringify(panel.lastCommand)
       panel.askRemove()
-      check("the first press only asks", panel.pendingRemove, "work")
+      check("Delete opens the confirmation", panel.mode, "confirm")
+      check("for the machine under the cursor", panel.pendingRemove, "work")
       check("and runs nothing", JSON.stringify(panel.lastCommand), idle)
-      panel.keys.textKey("q", 0)
-      check("any other key cancels the question", panel.pendingRemove, "")
+      check("with an empty field", panel.confirmText, "")
+      // A letter the list uses as a shortcut must not reach the confirmation: it
+      // is typed into the field, or it is nothing.
+      panel.keys.textKey("y", 0)
+      check("a stray y is not a confirmation", JSON.stringify(panel.lastCommand), idle)
+      check("and the dialog stays open", panel.mode, "confirm")
+      panel.confirmTyped("wor")
+      panel.keys.returnRequested()
+      check("a name that is not the machine's deletes nothing",
+            JSON.stringify(panel.lastCommand), idle)
+      check("and the panel says why", panel.notice, "Typed name does not match")
+      check("the dialog stays", panel.mode, "confirm")
+      panel.keys.closeRequested()
+      check("Esc is a cancel", panel.mode, "list")
+      check("and forgets the question", panel.pendingRemove, "")
       panel.keys.deleteRequested()
       check("Delete asks again", panel.pendingRemove, "work")
-      panel.keys.textKey("y", 0)
-      check("y removes it", JSON.stringify(panel.lastCommand), '["remove","--yes","work"]')
-      check("and forgets the question", panel.pendingRemove, "")
-      check("and says it is removing", panel.notice, "Removing work")
+      panel.confirmTyped("work")
+      // Offscreen has no active window, so the focus the field would take is
+      // modelled here; what is asserted is that focus and the dispatcher agree.
+      panel.confirmFocused = true
+      check("the field blocks the list's shortcuts", panel.keys.blocked, true)
+      pressEnter(panel)
+      check("the machine's own name deletes it", JSON.stringify(panel.lastCommand),
+            '["remove","--yes","work"]')
+      check("and the dialog is gone", panel.mode, "list")
+      check("and it says it is removing", panel.notice, "Removing work")
+
       panel.askRemoveFor(0, "games")
-      check("a row's Delete asks too", panel.pendingRemove, "games")
-      var afterWork = JSON.stringify(panel.lastCommand)
+      check("a row's Delete asks the same way", panel.pendingRemove, "games")
+      check("and no typed name is carried over", panel.confirmText, "")
+      panel.confirmTyped("games")
+      var armed = JSON.stringify(panel.lastCommand)
+      // A double click on the bin is one gesture: the second press reopens the
+      // confirmation with an empty field instead of deleting anything.
       panel.askRemoveFor(0, "games")
-      check("a double click does not delete", JSON.stringify(panel.lastCommand), afterWork)
-      check("and says it is still armed", panel.notice.indexOf("Still armed") === 0, true)
-      panel.pendingSince = Date.now() - 1000
-      panel.askRemoveFor(0, "games")
-      check("a deliberate second press deletes it", JSON.stringify(panel.lastCommand), '["remove","--yes","games"]')
+      check("a double click deletes nothing", JSON.stringify(panel.lastCommand), armed)
+      check("and asks again from an empty field", panel.confirmText, "")
+      panel.confirmTyped("games")
+      panel.doRemove()
+      check("the name typed out removes it", JSON.stringify(panel.lastCommand),
+            '["remove","--yes","games"]')
 
       console.log("edit dialog")
       panel.cursor = 1

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Deleting a machine asks for its name, typed into a field, instead of asking for
+  a second press on the same control. The bin sits one key from a running
+  machine's Stop, and the old confirmation was satisfied by the two clicks of one
+  double click — a bouncing pointer could destroy a disk. Anything but the exact
+  name now leaves the machine alone and says "Typed name does not match".
+
 ### Fixed
 
 - Connect on a machine whose Windows is still being installed looked like a dead
