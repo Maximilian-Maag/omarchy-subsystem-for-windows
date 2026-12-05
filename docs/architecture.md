@@ -74,22 +74,22 @@ machine dialog; offering them for an instance that already has a disk would
 promise a change that never happens. That is why the edit dialog carries RAM,
 cores, internet, GPU and sound and nothing else.
 
-**Delete asks twice, and the second press has to be deliberate.** A double click
-is one gesture that delivers two presses, so the confirmation also has a time
-(500 ms): a second press inside that window is refused with "Still armed" and the
-question stays open. The keyboard's answer (`y`) skips the delay because a typed
-letter cannot be a bouncing pointer.
-
-**Delete asks twice, and only the same machine answers the question.** The first
-press records the name, a second press on that same control removes it, and any
-other press — another row, another key, moving the cursor — drops the question.
-`tests/qml_logic.py` drives the pair and asserts that nothing runs after the first
-press.
+**Delete asks for the machine's name, typed.** Deleting destroys a disk, and the
+list's bin sits one control away from a running machine's Stop, so a press there
+opens a confirmation instead of acting: it names the machine under the cursor and
+offers a text field, and only that exact name removes it. A double click, a
+bouncing pointer or a stray letter can therefore delete nothing, and Enter on a
+near miss says "Typed name does not match" and leaves the dialog open. The field
+is a real editor rather than a key buffer, because the panel's dispatcher reads
+`j`/`k`/`h`/`l`/`x` as list shortcuts: a name containing one could otherwise not
+be typed at all. `tests/qml_logic.py` drives both halves — the wrong name runs
+nothing, the right one hands the engine `remove --yes <name>` — and that the
+confirmation's focus blocks the list's shortcuts.
 
 **A panel has no terminal, so it never waits on a prompt it cannot answer.** The
 engine's `remove` asked `gum confirm`, which opens `/dev/tty`; under the panel
 that call can only fail, and the failure reads as "cancelled by user" — the whole
-delete appeared dead. The panel therefore passes `--yes` (its two presses are the
+delete appeared dead. The panel therefore passes `--yes` (the typed name is the
 confirmation), and the engine keeps the prompt for a person at a shell. The flag
 is parsed before the instance name and an unknown option is refused, so a typo
 cannot become an instance name. `tests/shell/test_windows_vm_remove.sh` asserts
