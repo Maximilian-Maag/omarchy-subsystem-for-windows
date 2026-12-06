@@ -73,7 +73,7 @@ Enter / l   start the selected instance and connect over RDP
 s           stop it
 t           restart it (stop, then start and connect again)
 e           edit its settings
-Delete / r  remove it and its disk (asks a second time)
+Delete / r  remove it and its disk (asks for its name)
 n           start a new machine
 ```
 
@@ -108,10 +108,15 @@ changed setting takes effect when the machine is restarted. The dialog says
 the draft it sent and the engine's own message, instead of reporting a save it
 did not get.
 
-Delete asks twice, and the second press has to be a decision: a press
-within half a second of the first is a double click and is refused, because one
-bounce of the pointer should not destroy a machine. The row's bin turns into a
-check while it is armed, and any other action drops the question.
+The confirmation is the same kind of field: type the name, `Enter` deletes,
+`Esc` cancels. It is not the create dialog's field — nothing typed for one
+machine can be carried into the next question.
+
+Delete asks for the machine's own name, typed into a field, and removes it only
+when the text matches exactly: the bin is one key from a running machine's Stop,
+and a press that lands on it by accident — a double click, a bouncing pointer —
+has to become a decision. A wrong or half-typed name runs nothing and says
+`Typed name does not match`; `Esc` leaves the machine alone.
 
 Each number has `-` and `+` controls for the pointer, and digits typed on the
 focused row are shown as typed: `90` in a field that stops at 64 stays on screen
@@ -311,7 +316,7 @@ skip when one is unavailable.
 offscreen against Omarchy's `qs.Commons`/`qs.Ui` (with `KeyboardPanel`, a layer
 shell window, stubbed for a plain `Item`) and a stub engine on `PATH`, so the
 cursor, both dialogs, the argument list every control produces and the delete
-that has to be asked for twice are checked without a compositor and without
+that asks for the machine's name are checked without a compositor and without
 touching a VM. It needs `quickshell` and `/usr/share/omarchy/shell`; without them
 that suite reports a skip.
 

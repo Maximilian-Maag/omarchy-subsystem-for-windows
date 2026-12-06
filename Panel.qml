@@ -45,20 +45,20 @@ Panel {
   readonly property var keys: keyCatcher
 
   // ── panel state machine ─────────────────────────────────────────────────────
-  // list    → j/k move, Space/Enter starts, s stops, t restarts, Delete asks
-  //           twice before removing, e edits, n starts a new machine.
+  // list    → j/k move, Space/Enter starts, s stops, t restarts, Delete asks for
+  //           the machine's name to be typed before removing, e edits, n starts
+  //           a new machine.
   // edit    → the selected instance's draft; Space changes the field under the
   //           cursor, digits type a number, Enter saves, Escape discards.
   // create  → the same dialog with a name row; Enter creates.
+  // confirm → the machine's own name has to be typed into a field; Enter then
+  //           removes it, Escape leaves it alone.
   property int cursor: 0
   // Set while Enter's return signal is being handled; the activate that the
   // catcher sends in the same press then drops itself. closeDialog() clears it
   // so the flag cannot outlive the press that set it.
   property bool enterHandled: false
-  // When the delete confirmation was armed, so the second press can be told from
-  // a double click.
-  property real pendingSince: 0
-  property string mode: "list"        // list | edit | create | exe
+  property string mode: "list"        // list | edit | create | exe | confirm
   // The program a double-clicked .exe handed to the panel: it is a Windows
   // program, so the panel asks which machine runs it instead of trying to
   // execute it here.
@@ -66,6 +66,7 @@ Panel {
   property string exeName: ""
   readonly property bool inList: mode === "list" || mode === "exe"
   readonly property bool inDialog: mode === "edit" || mode === "create"
+  readonly property bool inConfirm: mode === "confirm"
   property int fieldIndex: 0
   property string pendingRemove: ""
   property string editingName: ""
@@ -92,6 +93,13 @@ Panel {
   // the panel keeps its own keys instead of eating every key press.
   property bool nameEditing: false
   property bool nameFocused: false
+  // The delete confirmation's field, kept apart from the create dialog's name
+  // field so one dialog's typing cannot appear in the other. Same intent/fact
+  // split: `confirmEditing` is what the panel meant, `confirmFocused` what the
+  // keyboard actually did.
+  property string confirmText: ""
+  property bool confirmEditing: false
+  property bool confirmFocused: false
   property string notice: ""
 
   // The dialog's working copy and the values it opened with, so Save can send
@@ -244,6 +252,13 @@ Panel {
     nameFocused = false
     editingName = ""
     nameBuffer = ""
+    // The confirmation is part of the dialog: the name, and what was typed
+    // against it, go with it, so a second removal starts from an empty field
+    // rather than accepting the previous machine's name.
+    pendingRemove = ""
+    confirmText = ""
+    confirmEditing = false
+    confirmFocused = false
     draft = defaultSettings()
     original = defaultSettings()
   }
@@ -373,6 +388,12 @@ Panel {
   }
 
   function submit() {
+    // The confirmation has no settings to validate: the only thing that can be
+    // submitted is the name, and doRemove compares it.
+    if (mode === "confirm") {
+      doRemove()
+      return
+    }
     var field = currentField
     if (invalidNumber()) {
       notice = field.label + ": " + field.min + "-" + field.max + (field.unit || "")
@@ -543,26 +564,21 @@ Panel {
     runEngine(["stop", String(selected.name)])
   }
 
-  // The row's Delete control asks once and then acts: the second press on the
-  // same row removes it, and pressing anywhere else cancels the question.
-  // Two presses delete, but only two presses: a double click is one gesture,
-  // and a bin that deletes on the second event of a double click destroys a
-  // machine because the pointer bounced. The second press has to be a decision,
-  // so it must come after the double-click window has closed.
-  readonly property int confirmDelay: 500
-
+  // Deleting takes the machine's own name, typed. A press that lands on the bin
+  // by accident — a double click, a pointer that bounced — has to become a
+  // decision: the panel asks for the name and refuses anything but that name, so
+  // the cheap gesture cannot destroy a disk. The two-press confirmation this
+  // replaces was satisfied by the two clicks of one double click.
   function askRemoveFor(index, name) {
     cursor = index
-    if (pendingRemove === String(name)) {
-      if (Date.now() - pendingSince < confirmDelay) {
-        notice = "Still armed: press again to delete " + name
-        return
-      }
-      doRemove()
-      return
-    }
     pendingRemove = String(name)
-    pendingSince = Date.now()
+    confirmText = ""
+    confirmEditing = true
+    notice = ""
+    mode = "confirm"
+    // Ask the editor for the keyboard rather than trusting a focus binding: the
+    // dialog's field does not exist yet at this line.
+    Qt.callLater(function () { root.focusConfirmField() })
   }
 
   function askRemove() {
@@ -570,12 +586,28 @@ Panel {
     askRemoveFor(cursor, String(selected.name))
   }
 
-  // The two presses above are the confirmation, and the panel has no terminal
-  // for the engine's own gum prompt, so it passes --yes and reports the exit.
+  function focusConfirmField() {
+    if (mode !== "confirm") return
+    confirmField.forceActiveFocus()
+  }
+
+  // The field reports the whole text, already edited by Qt, so a name that
+  // contains j, k, h, l or x — letters the panel uses as shortcuts — is no
+  // different from any other.
+  function confirmTyped(text) {
+    confirmText = String(text)
+  }
+
+  // The panel has no terminal for the engine's own gum prompt, so it passes
+  // --yes; the typed name is the confirmation that stands in for it.
   function doRemove() {
     if (pendingRemove === "") return
+    if (confirmText !== pendingRemove) {
+      notice = "Typed name does not match"
+      return
+    }
     var name = pendingRemove
-    pendingRemove = ""
+    closeDialog()
     notice = "Removing " + name
     runEngine(["remove", "--yes", name], function (code) {
       notice = code === 0 ? "Removed " + name : "Could not remove " + name
@@ -622,10 +654,11 @@ Panel {
     function state(): string {
       return JSON.stringify({
         mode: root.mode, cursor: root.cursor, field: root.fieldIndex,
-        name: root.nameBuffer, pending: root.pendingRemove,
+        name: root.nameBuffer, pending: root.pendingRemove, typed: root.confirmText,
         notice: root.notice, draft: root.draft, last: root.lastCommand,
         busy: vm.busy, progress: vm.progress,
-        open: root.opened, nameEditing: root.nameEditing, nameFocused: root.nameFocused
+        open: root.opened, nameEditing: root.nameEditing, nameFocused: root.nameFocused,
+        confirmEditing: root.confirmEditing, confirmFocused: root.confirmFocused
       })
     }
   }
@@ -669,17 +702,21 @@ Panel {
       id: keyCatcher
       anchors.fill: parent
 
-      // The name field's keys are its own: while it holds the cursor the panel
-      // must not read j/k/h/l/x as shortcuts or Enter as Save.
-      blocked: root.nameEditing && root.nameFocused
+      // A dialog's text field owns its keys: while it holds the cursor the panel
+      // must not read j/k/h/l/x as shortcuts or Enter as Save. Same for the
+      // delete confirmation's field, which the panel opened on purpose.
+      blocked: (root.nameEditing && root.nameFocused)
+               || (root.confirmEditing && root.confirmFocused)
 
       onCloseRequested: {
         if (root.mode === "exe") { root.closeDialog(); root.close(); return }
         if (root.mode !== "list") { root.closeDialog(); return }
-        if (root.pendingRemove !== "") { root.pendingRemove = ""; return }
         root.close()
       }
       onMoveRequested: function (dx, dy) {
+        // The confirmation has one field and no settings behind it; a direction
+        // key must not walk a hidden dialog.
+        if (root.inConfirm) return
         if (!root.inList) {
           if (dy !== 0) root.moveField(dy)
           if (dx !== 0) root.adjust(dx)
@@ -709,6 +746,7 @@ Panel {
           root.enterHandled = false
           return
         }
+        if (root.inConfirm) return
         if (root.mode === "exe") root.runExe(root.cursor)
         else if (root.mode === "list") root.launchSelected()
         else root.activateField()
@@ -717,17 +755,16 @@ Panel {
         if (root.mode === "list") root.askRemove()
       }
       onTabRequested: function (direction) {
+        if (root.inConfirm) return
         if (root.inList) root.switchPanel(direction)
         else root.moveField(direction)
       }
       onTextKey: function (t) {
         if (root.mode !== "list") {
-          if (!root.inList) root.typeInto(t)
-          return
-        }
-        if (root.pendingRemove !== "") {
-          if (t === "y" || t === "Y" || t === "r" || t === "R") root.doRemove()
-          else root.pendingRemove = ""
+          // A dialog's keys are its own: the list's letters must not act
+          // underneath it. The settings dialog types numbers; the confirmation
+          // types into its field and the exe picker has no field at all.
+          if (root.inDialog) root.typeInto(t)
           return
         }
         if (t === "s" || t === "S") root.stopSelected()
@@ -749,11 +786,13 @@ Panel {
             if (root.mode === "exe") return "Run a Windows program"
             if (root.mode === "edit") return "Settings — " + root.editingName
             if (root.mode === "create") return "New machine"
+            if (root.mode === "confirm") return "Remove " + root.pendingRemove
             return "Subsystem for Windows"
           }
           meta: {
             if (!vm.installed) return "engine not on PATH"
             if (root.mode === "exe") return "not a Linux program — pick a machine"
+            if (root.mode === "confirm") return "type the name to confirm"
             if (root.mode !== "list") return "Enter saves · Esc cancels"
             if (vm.count === 0) return "no instances"
             return vm.count + (vm.count === 1 ? " instance" : " instances") +
@@ -813,7 +852,6 @@ Panel {
 
               readonly property bool current: index === root.cursor
               readonly property bool running: modelData.status === "running"
-              readonly property bool confirming: root.pendingRemove === String(modelData.name)
 
               width: parent.width
               height: line.implicitHeight + Style.spacing.rowPaddingX
@@ -912,12 +950,15 @@ Panel {
                   onClicked: root.openEditFor(row.index)
                 }
 
+                // Delete opens the confirmation rather than acting on this
+                // press: the row's bin is one click away from a run's Stop, and
+                // what it destroys is a disk.
                 PanelActionButton {
                   visible: root.mode === "list"
-                  iconText: row.confirming ? root.iconSave : root.iconRemove
-                  tooltipText: row.confirming ? "Confirm delete" : "Delete"
-                  foreground: row.confirming ? root.urgent : root.dim
-                  hoverColor: row.confirming ? root.urgent : root.foreground
+                  iconText: root.iconRemove
+                  tooltipText: "Delete"
+                  foreground: root.dim
+                  hoverColor: root.urgent
                   onClicked: root.askRemoveFor(row.index, String(row.modelData.name))
                 }
               }
@@ -948,12 +989,10 @@ Panel {
           width: column.width - column.padding * 2
           visible: root.inList && vm.count > 0
           wrapMode: Text.WordWrap
-          text: root.pendingRemove !== ""
-            ? "Remove " + root.pendingRemove + " and its disk? Delete again, or y, confirms; any other key cancels."
-            : (root.mode === "exe"
-              ? "Enter runs it on that machine · Esc cancels"
-              : "Enter starts · s stops · t restarts · e edits · r removes · n new")
-          color: root.pendingRemove !== "" ? root.urgent : root.dim
+          text: root.mode === "exe"
+            ? "Enter runs it on that machine · Esc cancels"
+            : "Enter starts · s stops · t restarts · e edits · r removes · n new"
+          color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
@@ -1132,6 +1171,76 @@ Panel {
               foreground: root.dim
               onClicked: root.closeDialog()
             }
+          }
+        }
+
+        // ── the delete confirmation ────────────────────────────────────────
+        // Deleting is the one action here that cannot be undone, and the list's
+        // bin sits beside a running machine's Stop. So it asks for the name: a
+        // stray click cannot type "work", and a name containing the letters the
+        // list uses as shortcuts still works, because this is a real editor.
+        Column {
+          width: column.width - column.padding * 2
+          spacing: Style.space(6)
+          visible: root.inConfirm
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            text: "Remove " + root.pendingRemove + " and its disk"
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+          }
+
+          TextField {
+            id: confirmField
+            width: Style.space(220)
+            text: root.confirmText
+            placeholderText: root.pendingRemove
+            foreground: root.foreground
+            hasCursor: root.inConfirm
+            font.pixelSize: Style.font.body
+            focus: root.confirmEditing
+            onTextEdited: root.confirmTyped(text)
+            onActiveFocusChanged: {
+              root.confirmFocused = activeFocus
+              if (!activeFocus) root.confirmEditing = false
+            }
+            Keys.onReturnPressed: root.doRemove()
+            Keys.onEnterPressed: root.doRemove()
+            Keys.onEscapePressed: root.closeDialog()
+          }
+
+          Row {
+            spacing: Style.space(8)
+
+            Button {
+              iconText: root.iconRemove
+              bordered: true
+              tooltipText: "Delete"
+              foreground: root.urgent
+              onClicked: root.doRemove()
+            }
+
+            Button {
+              iconText: root.iconCancel
+              bordered: true
+              tooltipText: "Cancel"
+              foreground: root.dim
+              onClicked: root.closeDialog()
+            }
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            text: "Type the name · Enter deletes · Esc cancels"
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
           }
         }
 

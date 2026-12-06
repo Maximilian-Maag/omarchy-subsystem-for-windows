@@ -17,12 +17,21 @@
   while the desktop window is open, because the guest has one session to give.
   `install.sh` writes Hyprland rules for the helper windows such a connection maps.
 
+### Changed
+
+- Deleting a machine asks for its name, typed into a field, instead of asking for
+  a second press on the same control. The bin sits one key from a running
+  machine's Stop, and the old confirmation was satisfied by the two clicks of one
+  double click — a bouncing pointer could destroy a disk. Anything but the exact
+  name now leaves the machine alone and says "Typed name does not match".
+
 ### Fixed
 
-- A launcher written by `osw app add` was marked `X-Omarchy-Plugin: <id>`, a line
-  with no `=`: desktop parsers logged it on every read. The marker is now
-  `X-Omarchy-Plugin=<id>`, and `osw app remove` and `--uninstall` still recognise
-  the colon form an earlier release wrote.
+- The plugin's launchers (`osw-windows-program.desktop` and one per
+  `osw app add`) carried their marker as `X-Omarchy-Plugin: <id>`. A desktop
+  entry is `key=value` lines, so that line was invalid and desktop parsers logged
+  it on every read; it is now `X-Omarchy-Plugin=<id>`, and `osw app remove` and
+  `--uninstall` still recognise the colon form an earlier release wrote.
 - Connect on a machine whose Windows is still being installed looked like a dead
   button: the container is `running` while the image downloads the installation
   media and installs Windows, and `launch` spent its whole two-minute readiness
