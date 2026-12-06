@@ -16,6 +16,12 @@
 # every path — only what the shell prints, and what a person reads, says `osw`.
 PROG=osw
 
+# The marker that says a launcher is this plugin's. A desktop entry is
+# "key=value" lines, so the marker is a key; the colon form is what earlier
+# releases wrote, which desktop parsers log as an invalid line.
+PLUGIN_MARKER='X-Omarchy-Plugin=maximilian-maag.subsystem-for-windows'
+PLUGIN_MARKER_LEGACY='X-Omarchy-Plugin: maximilian-maag.subsystem-for-windows'
+
 # The VM is an x86_64 Windows guest under KVM, which only an x86_64 host runs.
 if ! omarchy-hw-x86; then
   echo "Windows VM needs an x86_64 machine (it runs an x86_64 guest under KVM)." >&2
@@ -2931,7 +2937,7 @@ app_write_desktop_entry() {
     printf 'Exec=osw app run %s --instance %s\n' "$slug" "$INSTANCE"
     printf 'Icon=applications-wine\n'
     printf 'Terminal=false\n'
-    printf 'X-Omarchy-Plugin: maximilian-maag.subsystem-for-windows\n'
+    printf '%s\n' "$PLUGIN_MARKER"
   } >"$tmp" || return 1
   chmod 0644 "$tmp"
   mv -f -- "$tmp" "$file" || return 1
@@ -2992,7 +2998,8 @@ app_remove() {
   rm -f -- "$file" || return 1
   local desktop
   desktop=$(app_desktop_file "$slug")
-  if [[ -f $desktop ]] && grep -qF 'X-Omarchy-Plugin: maximilian-maag.subsystem-for-windows' -- "$desktop"; then
+  if [[ -f $desktop ]] &&
+    grep -qF -e "$PLUGIN_MARKER" -e "$PLUGIN_MARKER_LEGACY" -- "$desktop"; then
     rm -f -- "$desktop"
     command -v update-desktop-database >/dev/null 2>&1 &&
       update-desktop-database "$(dirname -- "$desktop")" >/dev/null 2>&1 || true

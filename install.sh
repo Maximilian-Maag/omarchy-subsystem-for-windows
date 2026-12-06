@@ -25,9 +25,13 @@ PLUGIN_ID=maximilian-maag.subsystem-for-windows
 # wrote, never a file the user put there.
 ALIAS_MARKER="omarchy-subsystem-for-windows alias"
 # The .desktop entry this script owns; the marker is how --uninstall tells its
-# own file from one the user edited.
+# own file from one the user edited. A desktop entry is "key=value" lines, so the
+# marker is a key and not a sentence: earlier releases wrote "X-Omarchy-Plugin:
+# <id>", which every reader logs as an invalid line, and that form is still
+# recognised on uninstall so an upgrade cleans up after it.
 DESKTOP_NAME=osw-windows-program.desktop
-DESKTOP_MARKER="X-Omarchy-Plugin: $PLUGIN_ID"
+DESKTOP_MARKER="X-Omarchy-Plugin=$PLUGIN_ID"
+DESKTOP_MARKER_LEGACY="X-Omarchy-Plugin: $PLUGIN_ID"
 # Keybinding file, sourced from hyprland.lua; the require line is added once.
 KEYS_FILE=osw-bindings.lua
 KEYS_REQUIRE='require("hypr.osw-bindings")'
@@ -65,6 +69,12 @@ desktop_mimes() {
     application/x-msi application/vnd.microsoft.portable-executable
 }
 
+# Whether a .desktop entry is this script's. The legacy colon marker counts: it
+# is the same file, only written by a release that did not know better.
+desktop_entry_is_ours() {
+  grep -qF -e "$DESKTOP_MARKER" -e "$DESKTOP_MARKER_LEGACY" -- "$1" 2>/dev/null
+}
+
 # Drop this entry from the user's mimeapps.list. xdg-mime cannot be asked to
 # forget a default, only to set one, so the file is edited directly.
 unassociate_mime() {
@@ -80,7 +90,7 @@ uninstall() {
   # script installed, so they must not outlive them.
   local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   local desktop="$apps/$DESKTOP_NAME"
-  if [[ -f $desktop ]] && grep -qF "$DESKTOP_MARKER" -- "$desktop" 2>/dev/null; then
+  if [[ -f $desktop ]] && desktop_entry_is_ours "$desktop"; then
     rm -f -- "$desktop" && echo "  Removed $desktop."
     unassociate_mime
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" 2>/dev/null || true
@@ -110,7 +120,7 @@ uninstall() {
   local entry
   for entry in "$apps"/$APP_ENTRY_GLOB; do
     [[ -f $entry ]] || continue
-    if grep -qF "X-Omarchy-Plugin: $PLUGIN_ID" -- "$entry" 2>/dev/null; then
+    if desktop_entry_is_ours "$entry"; then
       rm -f -- "$entry" && echo "  Removed $entry."
     fi
   done

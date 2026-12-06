@@ -122,6 +122,12 @@ entry="$test_tmp/home/.local/share/applications/osw-app-test-minesweeper.desktop
 [[ -f $entry ]] || fail "app add writes a desktop entry" "no $entry"
 grep -qxF 'Exec=osw app run minesweeper --instance test' "$entry" ||
   fail "the desktop entry starts the program" "$(cat "$entry")"
+# A desktop entry is "key=value" lines. A colon is not a separator, so a marker
+# written that way is an invalid line that every reader of the entry logs.
+grep -qxF 'X-Omarchy-Plugin=maximilian-maag.subsystem-for-windows' "$entry" ||
+  fail "the launcher's plugin marker is not a valid key=value line" "$(cat "$entry")"
+! grep -q '^X-Omarchy-Plugin: ' "$entry" ||
+  fail "the launcher carries the colon marker, which no parser accepts"
 
 cli app list --instance test >"$test_tmp/list.txt"
 grep -q '^minesweeper ' "$test_tmp/list.txt" || fail "app list names the program" "$(cat "$test_tmp/list.txt")"
@@ -134,6 +140,15 @@ cli app remove minesweeper --instance test >/dev/null
 [[ ! -f $manifest ]] || fail "app remove deletes the manifest"
 [[ ! -f $entry ]] || fail "app remove deletes the desktop entry"
 pass "app remove deletes the manifest and its desktop entry"
+
+# A launcher written by an earlier release carries the marker with a colon. It is
+# still this plugin's file, so `app remove` must take it with the manifest.
+cli app add "Minesweeper" --exe 'C:\Windows\System32\winmine.exe' --instance test >/dev/null
+sed -i 's/^X-Omarchy-Plugin=.*/X-Omarchy-Plugin: maximilian-maag.subsystem-for-windows/' "$entry"
+cli app remove minesweeper --instance test >/dev/null
+[[ ! -f $entry ]] ||
+  fail "app remove left a launcher written by an earlier release" "$(cat "$entry")"
+pass "app remove recognises the marker an earlier release wrote"
 
 # ── the connection carries one program, and it is the hub ────────────────────
 engine_fn app_run nosuch >/dev/null 2>&1 && fail "running an unknown program fails" "it succeeded"

@@ -19,6 +19,10 @@
 
 ### Fixed
 
+- A launcher written by `osw app add` was marked `X-Omarchy-Plugin: <id>`, a line
+  with no `=`: desktop parsers logged it on every read. The marker is now
+  `X-Omarchy-Plugin=<id>`, and `osw app remove` and `--uninstall` still recognise
+  the colon form an earlier release wrote.
 - Connect on a machine whose Windows is still being installed looked like a dead
   button: the container is `running` while the image downloads the installation
   media and installs Windows, and `launch` spent its whole two-minute readiness
