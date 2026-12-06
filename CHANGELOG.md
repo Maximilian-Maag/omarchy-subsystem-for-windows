@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- Windows programs as desktop windows: `osw app add|list|remove|run|stop|doctor`
+  runs a guest program through RemoteApp (FreeRDP `/app:`) so it arrives as one
+  tiled Hyprland window instead of a whole desktop, and writes a launcher into
+  `~/.local/share/applications` for the program picker.
+  One RDP connection carries one Windows session, and a second `/app:` connection
+  takes that session from the first (FreeRDP 3.32 has no further-launch channel;
+  upstream PR #13247 is unmerged), so an instance has exactly one such connection:
+  its published program is a hidden PowerShell loop, and starting a program is a
+  record dropped into a queue the loop watches, on the connection's own redirected
+  drive. `osw launch` refuses while app windows exist and `osw app run` refuses
+  while the desktop window is open, because the guest has one session to give.
+  `install.sh` writes Hyprland rules for the helper windows such a connection maps.
+
 ### Changed
 
 - Deleting a machine asks for its name, typed into a field, instead of asking for
@@ -12,11 +27,11 @@
 
 ### Fixed
 
-- The desktop entry that makes a double click on a `.exe` land on OSW carried its
-  marker as `X-Omarchy-Plugin: <id>`. A desktop entry is `key=value` lines, so
-  that line was invalid and desktop parsers logged it on every read; it is now
-  `X-Omarchy-Plugin=<id>`, and an entry written by an earlier release is still
-  recognised and removed by `--uninstall`.
+- The plugin's launchers (`osw-windows-program.desktop` and one per
+  `osw app add`) carried their marker as `X-Omarchy-Plugin: <id>`. A desktop
+  entry is `key=value` lines, so that line was invalid and desktop parsers logged
+  it on every read; it is now `X-Omarchy-Plugin=<id>`, and `osw app remove` and
+  `--uninstall` still recognise the colon form an earlier release wrote.
 - Connect on a machine whose Windows is still being installed looked like a dead
   button: the container is `running` while the image downloads the installation
   media and installs Windows, and `launch` spent its whole two-minute readiness

@@ -164,6 +164,37 @@ that there are no machines yet. From a shell the same thing is
 osw --install ~/Downloads/Setup.exe --instance work
 ```
 
+## Programs as desktop windows
+
+A program can also arrive as one ordinary window, tiled and focused like any
+other, with no desktop behind it. That is RemoteApp — FreeRDP's `/app:` — and osw
+calls it `osw app`:
+
+```bash
+osw app add word --exe 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE'
+osw app run word --instance work
+osw app list work
+osw app stop work                    # close the connection, not the program
+osw app doctor --instance work       # is RemoteApp allowed in that Windows?
+```
+
+`app add` also writes a launcher into `~/.local/share/applications`, so the
+program is in the picker with everything else. A second program opened while the
+first is up arrives as a second window over the same connection.
+
+Windows gives an interactive session to one connection, and a published program
+needs a fresh session: so `osw launch` (the whole desktop) and the app windows
+cannot be open at once. `osw launch` refuses while app windows exist, and
+`osw app run` refuses while the desktop window is open — each says which one to
+close. `osw app stop` drops the connection, and the programs keep running in
+Windows; `osw app run` brings their windows back.
+
+FreeRDP's RemoteApp windows are X11 windows, so under Hyprland they are tiled
+through XWayland: they scale with `/scale:` from the monitor, not with per-window
+fractional scaling. `install.sh` writes window rules for the two helper windows
+every such connection maps (`RemoteApp Marker Window`, `PopupHost`) and sends them
+to a hidden special workspace.
+
 ## Requirements
 
 - An x86_64 machine with KVM (the guest is x86_64).
@@ -191,6 +222,9 @@ osw stop work
 osw status work
 osw remove work                      # ask, then delete it
 osw remove --yes work                # no prompt (the panel's path)
+osw app add <name> --exe <path>      # a Windows program as a window
+osw app run <name>                   # open it (and the connection it needs)
+osw app list | stop | doctor         # what is defined, close, check the guest
 ```
 
 `launch` starts the VM when it is not running, waits for the RDP port, and opens

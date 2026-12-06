@@ -104,6 +104,32 @@ def code_mask(text, lang):
             for j in range(i, end):
                 mask[j] = False
             i = end
+        elif (lang == "shell" and text.startswith("<<", i)
+              and not text.startswith("<<<", i)):
+            # A heredoc body is data, not shell: mutating it changes a string the
+            # engine hands to another language (the hub's PowerShell loop), so no
+            # test here can observe the difference and every mutant scored as a
+            # permanent survivor. Mask from the introducer to the delimiter line.
+            header = re.match(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", text[i:])
+            if not header:
+                i += 1
+                continue
+            delim = header.group(2)
+            body_start = text.find("\n", i + header.end())
+            end = n
+            if body_start != -1:
+                j = body_start + 1
+                while j < n:
+                    line_end = text.find("\n", j)
+                    if line_end == -1:
+                        line_end = n
+                    if text[j:line_end].strip() == delim:
+                        end = line_end
+                        break
+                    j = line_end + 1
+            for j in range(i, end):
+                mask[j] = False
+            i = end
         elif ch in "\"'":
             quote = ch
             triple = lang == "python" and text.startswith(quote * 3, i)

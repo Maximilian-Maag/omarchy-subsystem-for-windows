@@ -215,6 +215,41 @@ place. `status` names the command for a stranded directory instead of only sayin
 instance and asserts the rebuilt file is byte-identical to the original, and that
 a rebuild with no credentials writes nothing.
 
+## Programs as windows
+
+`osw app` publishes a guest program through RemoteApp. The constraint that shapes
+it is the session: an RDP connection carries one, and a second `/app:` connection
+takes it from the first, so the first program's windows disappear (FreeRDP 3.32
+cannot send a further `RAIL_ORDER_EXEC` over an open connection; upstream PR
+#13247 adds that behind `+rail-multi-exec` and is not merged). mstsc gets its
+"one workspace, many apps" from exactly that channel.
+
+So each instance has one long-lived connection, the hub, whose published program
+is `wscript.exe` running `osw-hub.vbs` from the shared folder — a windowless host,
+so no console window of its own appears on the desktop. The VBS copies
+`osw-hub.ps1` out of the share into `%TEMP%` (the redirected drive is mounted only
+after the session starts, so it cannot be the script's own path) and starts it
+hidden. The loop polls a queue on the connection's redirected drive — a FUSE
+filesystem on the host, so a poll costs microseconds, where the same poll over the
+Samba share cost seconds and made a launch take most of a minute.
+
+Starting a program writes one record (`exe=`, `args=`) into that queue. The loop
+renames it (so a reconnect that re-executes the launcher cannot start the same
+program twice), starts it, and writes the outcome beside the record; the record
+vanishing is the host's acknowledgement, the `.result` file is whether Windows
+actually started anything. Programs started that way belong to the same session,
+so their windows arrive over the connection that is already open.
+
+Liveness is two-sided: the guest rewrites `hub.heartbeat` every cycle and the host
+reads its mtime, while the host owns `hub.pid` and checks that the pid is an
+`xfreerdp3` of ours. Neither side trusts a clock of the other. The loop exits on a
+`quit` record or when its drive disappears, which is what a dropped connection
+leaves behind, and a stale `hub.alive` pid from a previous boot never resolves.
+
+The desktop session is tracked the same way, in `desktop-<instance>.pid`, so the
+hub can refuse while the desktop window is open: a Windows client edition has one
+interactive session, and RemoteApp needs a new one.
+
 ## Launch
 
 **A session that connected stops the VM; a session that never connected leaves it
