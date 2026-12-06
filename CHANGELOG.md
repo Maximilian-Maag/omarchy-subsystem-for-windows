@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- The desktop entry that makes a double click on a `.exe` land on OSW carried its
+  marker as `X-Omarchy-Plugin: <id>`. A desktop entry is `key=value` lines, so
+  that line was invalid and desktop parsers logged it on every read; it is now
+  `X-Omarchy-Plugin=<id>`, and an entry written by an earlier release is still
+  recognised and removed by `--uninstall`.
 - Connect on a machine whose Windows is still being installed looked like a dead
   button: the container is `running` while the image downloads the installation
   media and installs Windows, and `launch` spent its whole two-minute readiness

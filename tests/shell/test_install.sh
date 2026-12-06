@@ -39,6 +39,12 @@ grep -qF "application/x-ms-dos-executable" "$DESKTOP" || fail "the entry claims 
 grep -q "x-ms-dos-executable=osw-windows-program.desktop" \
   "$XDG_CONFIG_HOME/mimeapps.list" 2>/dev/null ||
   fail "the .exe type is not associated with the entry"
+# A desktop entry is "key=value" lines. A colon is not a separator, so a marker
+# written that way is an invalid line that every reader of the entry logs.
+grep -qF 'X-Omarchy-Plugin=maximilian-maag.subsystem-for-windows' "$DESKTOP" ||
+  fail "the entry carries no valid plugin marker" "$(cat "$DESKTOP")"
+! grep -qF 'X-Omarchy-Plugin: ' "$DESKTOP" ||
+  fail "the entry still carries the colon marker, which no parser accepts"
 pass "a double click on a .exe lands on this handler"
 
 [[ -f $KEYS ]] || fail "no keybinding file was written"
@@ -70,6 +76,19 @@ grep -q -- '-- my own config' "$XDG_CONFIG_HOME/hypr/hyprland.lua" ||
 grep -q "osw-windows-program" "$XDG_CONFIG_HOME/mimeapps.list" 2>/dev/null &&
   fail "uninstall left the .exe association behind" || true
 pass "uninstall removes the installed copy"
+
+# An entry written by an earlier release carries the marker with a colon. It is
+# the same file, so it must not survive the uninstall just because its marker
+# was invalid.
+bash "$ROOT/install.sh" >"$work/install3.log" 2>&1 ||
+  fail "install.sh failed before the legacy uninstall check" "$(cat "$work/install3.log")"
+printf '[Desktop Entry]\nType=Application\nExec=%s %%f\nX-Omarchy-Plugin: maximilian-maag.subsystem-for-windows\n' \
+  "$HANDLER" >"$DESKTOP"
+bash "$ROOT/install.sh" --uninstall >"$work/uninstall-legacy.log" 2>&1 ||
+  fail "uninstall failed on an entry from an earlier release" "$(cat "$work/uninstall-legacy.log")"
+[[ ! -e $DESKTOP ]] ||
+  fail "uninstall left an entry written by an earlier release" "$(cat "$DESKTOP")"
+pass "uninstall still recognises the marker an earlier release wrote"
 
 # A modified copy is not ours to delete: the script reports it and leaves it.
 mkdir -p "$(dirname "$DEST")"
