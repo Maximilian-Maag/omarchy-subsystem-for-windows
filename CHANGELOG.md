@@ -33,6 +33,13 @@
 
 ### Fixed
 
+- The panel remembered a save's or a create's draft before its command had
+  started, so a second press could leave a pending draft for a request that was
+  never sent, and the next completion would consume it. Every request now carries
+  a token, the draft is recorded only once the command started, a completion
+  carrying another request's token is ignored, and the panel's `launch` IPC entry
+  goes through the same one-command-at-a-time guard and answers `busy` instead of
+  reporting a launch it did not start.
 - The plugin's launchers (`osw-windows-program.desktop` and one per
   `osw app add`) carried their marker as `X-Omarchy-Plugin: <id>`. A desktop
   entry is `key=value` lines, so that line was invalid and desktop parsers logged

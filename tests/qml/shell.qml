@@ -255,7 +255,13 @@ ShellRoot {
       panel.submit()
       check("the refused change was sent", JSON.stringify(panel.lastCommand),
             '["config","work","ram=10G"]')
-      panel.finishPending(1)
+      // The draft in flight belongs to one request. A completion carrying
+      // another request's token must not consume it.
+      var liveToken = panel.pendingToken
+      check("the draft in flight carries its request token", liveToken > 0, true)
+      panel.finishPending(1, liveToken + 1)
+      check("a completion for another request is ignored", panel.pendingMode, "edit")
+      panel.finishPending(1, liveToken)
       check("the dialog comes back", panel.mode, "edit")
       check("with the draft that was refused", panel.draft.ram, 10)
       check("and says it was not saved", panel.notice, "Not saved")

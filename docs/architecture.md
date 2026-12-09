@@ -175,6 +175,16 @@ afterwards is never overwritten. `tests/shell/test_install.sh` plants a competin
 entry, takes the type over, re-runs the install and proves the original survives
 the record, then uninstalls and proves it is back.
 
+**One request, one completion.** The engine is one process with one completion
+callback, and every panel command runs through a guard that refuses a second one
+while the first is alive. A save or create also carries a token: the draft in
+flight is remembered only after its command actually started, and a completion
+carrying a different token is dropped, so a stale draft can never be closed by,
+or reopened against, another command's exit. The `launch` IPC entry goes through
+the same guard instead of calling the service directly, and answers `busy` rather
+than claiming a launch it did not start. `tests/qml/shell.qml` asserts both the
+refusal and the ignored stale token.
+
 **The dialog is a mode of the same panel, not a second window.** `openExe <file>`
 sets the mode, stores the file's base name for display, and the panel renders the
 pick list with the rows' controls hidden: in this mode a row is a button, not a

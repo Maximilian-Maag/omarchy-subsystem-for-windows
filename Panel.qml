@@ -119,6 +119,7 @@ Panel {
   property var pendingOriginal: null
   property string pendingName: ""
   property string pendingMode: ""
+  property int pendingToken: 0
 
   readonly property var selected: (vm.instances.length > 0 && cursor >= 0 && cursor < vm.instances.length)
     ? vm.instances[cursor] : null
@@ -409,10 +410,14 @@ Panel {
       }
       // Built before the dialog drops its draft; the name is already captured.
       var args = createArgs(name)
-      rememberPending(name, "create")
+      var token = vm.actionToken + 1
+      // Only a command that actually started has a draft in flight: a second
+      // press while the first request runs must not leave a pending create that
+      // the first request's completion would then consume.
+      if (!runEngine(args, function (code) { root.finishPending(code, token) })) return
+      rememberPending(name, "create", token)
       closeDialog()
       notice = "Creating " + name
-      runEngine(args, function (code) { root.finishPending(code) })
       return
     }
     if (mode !== "edit") return
@@ -421,25 +426,30 @@ Panel {
       notice = "No change to save"
       return
     }
-    rememberPending(editingName, "edit")
+    var token = vm.actionToken + 1
+    if (!runEngine(call, function (code) { root.finishPending(code, token) })) return
+    rememberPending(editingName, "edit", token)
     closeDialog()
     notice = "Saving " + pendingName
-    runEngine(call, function (code) { root.finishPending(code) })
   }
 
   // The draft in flight, so a refusal can hand it back instead of losing it.
-  function rememberPending(name, what) {
+  // Its token is the one the engine request was started with; a completion that
+  // arrives for any other token is not about this draft and is dropped.
+  function rememberPending(name, what, token) {
     pendingName = name
     pendingMode = what
     pendingDraft = draft
     pendingOriginal = original
+    pendingToken = token
   }
 
   // The engine answered. Exit 0 is the only thing that closes a save for good;
   // anything else puts the submitted dialog back with the engine's own message
   // still on the error line.
-  function finishPending(code) {
+  function finishPending(code, token) {
     if (pendingMode === "") return
+    if (token !== undefined && token !== pendingToken) return
     var created = pendingMode === "create"
     if (code === 0) {
       notice = created ? "Created " + pendingName : "Saved; restart to apply"
@@ -639,7 +649,12 @@ Panel {
       if (!vm.installed) return "engine not installed"
       return vm.count + " instance(s), " + vm.running + " running"
     }
-    function launch(name: string): string { vm.run(["launch", name]); return "launched" }
+    // The panel's own serialisation applies here too: a launch asked for while
+    // another command runs is refused rather than queued behind a call the
+    // caller cannot see the end of.
+    function launch(name: string): string {
+      return root.runEngine(["launch", String(name)]) ? "launched" : "busy"
+    }
     // Open the new-machine dialog from outside, for a keybinding or a script.
     function newMachine(): string { root.open(); root.openCreate(); return "create" }
     // A .exe the desktop handed over: ask which machine runs it. The argument
