@@ -85,6 +85,13 @@ pass "launch starts the VM, hands the client its arguments and leaves the VM run
 # without a terminal, so the failure is a notification, not a teardown.
 run_launch 131
 ! grep -qx 'down' "$test_tmp/calls.log" || fail "a failed connection leaves the VM running" "launch stopped the VM"
+# The failure is reported by the detached client wrapper, which runs after the
+# client exits; launch returns before that, so the assertion has to wait for it
+# rather than race it.
+for _ in $(seq 1 100); do
+  grep -q '^notify ' "$test_tmp/calls.log" && break
+  sleep 0.05
+done
 grep -q '^notify ' "$test_tmp/calls.log" || fail "a failed connection notifies the user" "no notification"
 pass "a failed connection leaves the VM running and says so"
 
