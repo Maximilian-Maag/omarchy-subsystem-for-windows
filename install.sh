@@ -95,33 +95,75 @@ ASSOC_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-subsystem-for-windows/exe-
 # put it back. A re-run sees this script's own entry and records nothing, which
 # is what keeps the user's original handler from being overwritten by ours.
 record_mime_defaults() {
-  local mime current
-  mkdir -p -- "$(dirname -- "$ASSOC_FILE")" || return 1
-  [[ -f $ASSOC_FILE ]] || : >"$ASSOC_FILE" || return 1
+  local mime current tmp dir
+  dir=$(dirname -- "$ASSOC_FILE")
+  mkdir -p -- "$dir" || return 1
+  tmp=$(mktemp "$dir/.exe-associations.XXXXXX") || return 1
+  # Keep what an earlier takeover recorded: only the first one saw the user's
+  # real handlers, and a re-run must not replace them with this script's name.
+  [[ -f $ASSOC_FILE ]] && cat -- "$ASSOC_FILE" >"$tmp"
   for mime in $(desktop_mimes); do
-    current=$(xdg-mime query default "$mime" 2>/dev/null || true)
-    [[ $current == "$DESKTOP_NAME" ]] && continue
-    grep -qF "$mime=" -- "$ASSOC_FILE" || printf '%s=%s\n' "$mime" "$current" >>"$ASSOC_FILE"
+    # Only the first takeover sees what the user had; a recorded type keeps its
+    # line even when this script holds it now.
+    grep -qF "$mime=" -- "$tmp" && continue
+    # A query that fails is not "no handler": the record would be a guess, so
+    # the takeover stops instead.
+    current=$(xdg-mime query default "$mime" 2>/dev/null) || {
+      rm -f -- "$tmp"
+      return 1
+    }
+    # This script already holds the type (an earlier install took it over), so
+    # there is no earlier handler to put back. Recorded as an empty value.
+    [[ $current == "$DESKTOP_NAME" ]] && current=""
+    printf '%s=%s\n' "$mime" "$current" >>"$tmp" || {
+      rm -f -- "$tmp"
+      return 1
+    }
   done
+  # A takeover that cannot be written down must not happen, so the record is
+  # checked for every type before a single default is touched.
+  for mime in $(desktop_mimes); do
+    grep -qF "$mime=" -- "$tmp" || {
+      rm -f -- "$tmp"
+      return 1
+    }
+  done
+  chmod 0600 -- "$tmp" || {
+    rm -f -- "$tmp"
+    return 1
+  }
+  mv -f -- "$tmp" "$ASSOC_FILE" || {
+    rm -f -- "$tmp"
+    return 1
+  }
 }
 
 # Put back what the takeover replaced, but only while this script still holds the
 # type: a handler the user chose afterwards is theirs to keep.
 restore_mime_defaults() {
-  local mime value current
+  local mime value current remaining=""
   [[ -f $ASSOC_FILE ]] || return 0
   while IFS='=' read -r mime value; do
     [[ -n $mime ]] || continue
     current=$(xdg-mime query default "$mime" 2>/dev/null || true)
-    if [[ -z $value ]]; then
-      [[ $current == "$DESKTOP_NAME" ]] || continue
-    elif [[ $current != "$DESKTOP_NAME" && -n $current ]]; then
-      continue
-    fi
-    if [[ -n $value ]]; then
-      xdg-mime default "$value" "$mime" 2>/dev/null || true
+    # A handler chosen since the takeover is the user's; nothing to put back.
+    [[ $current != "$DESKTOP_NAME" && -n $current ]] && continue
+    # No handler existed before: removing our line (unassociate_mime) is the
+    # restore, and does not depend on xdg-mime succeeding.
+    [[ -z $value ]] && continue
+    xdg-mime default "$value" "$mime" 2>/dev/null || true
+    if [[ $(xdg-mime query default "$mime" 2>/dev/null || true) != "$value" ]]; then
+      # The record is the only way back to what was there: keep the entry so a
+      # later uninstall can retry instead of silently losing the handler.
+      echo "  Could not restore $mime to $value." >&2
+      remaining+="$mime=$value"$'\n'
     fi
   done <"$ASSOC_FILE"
+  if [[ -n $remaining ]]; then
+    printf '%s' "$remaining" >"$ASSOC_FILE"
+    echo "  Kept $ASSOC_FILE; re-run ./install.sh --uninstall to retry." >&2
+    return 1
+  fi
   rm -f -- "$ASSOC_FILE"
   rmdir -- "$(dirname -- "$ASSOC_FILE")" 2>/dev/null || true
 }
@@ -129,7 +171,9 @@ restore_mime_defaults() {
 uninstall() {
   # Handlers this script took over go back before its entry does: the query for
   # the current default has to run while the entry is still installed.
-  restore_mime_defaults
+  # A handler that could not be put back keeps its record; that must not stop
+  # the rest of the removal.
+  restore_mime_defaults || true
   # The desktop entry and keybinding first: they point at the commands this
   # script installed, so they must not outlive them.
   local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -296,10 +340,19 @@ EOF
   # --uninstall can restore it.
   if ((ASSOCIATE_EXE)); then
     if command -v xdg-mime >/dev/null 2>&1; then
-      record_mime_defaults
+      # Nothing is taken over until the handlers it would replace are written
+      # down: a takeover that cannot be undone is not offered.
+      record_mime_defaults ||
+        die "could not record the handlers this would replace; nothing was changed"
+      failed=0
       while read -r mime; do
-        xdg-mime default "$DESKTOP_NAME" "$mime" 2>/dev/null || true
+        xdg-mime default "$DESKTOP_NAME" "$mime" 2>/dev/null || failed=1
+        [[ $(xdg-mime query default "$mime" 2>/dev/null || true) == "$DESKTOP_NAME" ]] || failed=1
       done < <(desktop_mimes)
+      if ((failed)); then
+        restore_mime_defaults || true
+        die "could not make the handler the default; the previous handlers were put back"
+      fi
       echo "  Made the default handler for .exe and installer files."
     else
       echo "  NOTE: xdg-mime is missing, so the handler was not made the default."

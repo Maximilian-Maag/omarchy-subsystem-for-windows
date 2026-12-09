@@ -33,6 +33,12 @@
 
 ### Fixed
 
+- `--associate-exe` changed the defaults even when the handlers it replaced
+  could not be written down, and `--uninstall` deleted the record whether or not
+  a handler had been put back. The record is now written and checked in one step
+  before anything changes, a takeover that cannot be recorded is refused with
+  "nothing was changed", and a handler that cannot be restored keeps its entry
+  so the next uninstall can retry.
 - The panel remembered a save's or a create's draft before its command had
   started, so a second press could leave a pending draft for a request that was
   never sent, and the next completion would consume it. Every request now carries

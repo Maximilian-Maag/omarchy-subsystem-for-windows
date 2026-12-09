@@ -106,6 +106,57 @@ grep -q "x-ms-dos-executable=wine.desktop" "$XDG_CONFIG_HOME/mimeapps.list" ||
   fail "uninstall left the recorded associations behind"
 pass "uninstall removes the installed copy and restores the previous handler"
 
+# --- a takeover that cannot be undone is not offered ---------------------------
+# The record is the only way back to the handler that is replaced, so a record
+# that cannot be written stops the takeover before any default changes. A plain
+# file where the record's directory belongs makes every write fail, for root
+# too, without depending on permission bits.
+STATE_DIR="$XDG_CONFIG_HOME/omarchy-subsystem-for-windows"
+rm -rf "$STATE_DIR"
+printf 'not a directory\n' >"$STATE_DIR"
+printf '[Default Applications]\napplication/x-ms-dos-executable=wine.desktop\n' \
+  >"$XDG_CONFIG_HOME/mimeapps.list"
+status=0
+bash "$ROOT/install.sh" --associate-exe >"$work/assoc-deny.log" 2>&1 || status=$?
+(( status != 0 )) || fail "a takeover that cannot be recorded was accepted"
+grep -q "nothing was changed" "$work/assoc-deny.log" ||
+  fail "the refusal does not say that nothing was changed"
+grep -qF "application/x-ms-dos-executable=wine.desktop" "$XDG_CONFIG_HOME/mimeapps.list" ||
+  fail "the refused takeover changed the default anyway"
+rm -f "$STATE_DIR"
+pass "a takeover that cannot be recorded is refused and changes nothing"
+
+# --- a handler that cannot be put back keeps its record ------------------------
+# xdg-mime default failing on uninstall must not lose the way back: the entry
+# stays, the removal still finishes, and the next uninstall can retry.
+STATE_DIR="$XDG_CONFIG_HOME/omarchy-subsystem-for-windows"
+bash "$ROOT/install.sh" >/dev/null 2>&1
+bash "$ROOT/install.sh" --associate-exe >"$work/associate3.log" 2>&1 ||
+  fail "the second takeover failed" "$(cat "$work/associate3.log")"
+mkdir -p "$work/badbin"
+printf '#!/bin/sh\ncase "$1" in default) exit 3 ;; esac\nexec /usr/bin/xdg-mime "$@"\n' \
+  >"$work/badbin/xdg-mime"
+chmod +x "$work/badbin/xdg-mime"
+PATH="$work/badbin:$PATH" bash "$ROOT/install.sh" --uninstall >"$work/uninstall-deaf.log" 2>&1 ||
+  fail "uninstall failed when a handler could not be restored" "$(cat "$work/uninstall-deaf.log")"
+grep -qF "application/x-ms-dos-executable=wine.desktop" "$STATE_DIR/exe-associations" ||
+  fail "uninstall threw away a record it could not restore"
+grep -q "Could not restore application/x-ms-dos-executable" "$work/uninstall-deaf.log" ||
+  fail "uninstall did not name the handler it could not restore"
+[[ ! -e $DESKTOP ]] || fail "the failed restore stopped the removal"
+pass "a handler that cannot be restored keeps its record, and the removal still ends"
+
+# The retry, once the tool works again.
+bash "$ROOT/install.sh" --associate-exe >"$work/associate4.log" 2>&1 ||
+  fail "the takeover after a kept record failed" "$(cat "$work/associate4.log")"
+bash "$ROOT/install.sh" --uninstall >"$work/uninstall-retry.log" 2>&1 ||
+  fail "the retrying uninstall failed" "$(cat "$work/uninstall-retry.log")"
+grep -qF "application/x-ms-dos-executable=wine.desktop" "$XDG_CONFIG_HOME/mimeapps.list" ||
+  fail "the retrying uninstall did not restore the handler"
+[[ ! -e $STATE_DIR/exe-associations ]] ||
+  fail "the retrying uninstall left the record behind"
+pass "a kept record is used by the next uninstall and then cleared"
+
 # An entry written by an earlier release carries the marker with a colon. It is
 # the same file, so it must not survive the uninstall just because its marker
 # was invalid.
