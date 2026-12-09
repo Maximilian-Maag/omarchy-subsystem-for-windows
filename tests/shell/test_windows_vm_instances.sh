@@ -193,7 +193,9 @@ pass "instances listing reports the metadata in plain and json form"
 select_instance work
 resolve_caller >/dev/null || fail "named instance could not resolve the caller"
 [[ $RUNTIME_DIR == "$OMARCHY_WINDOWS_DIR/instances/work" ]] || fail "named runtime dir not derived"
-[[ $VM_LOCK_DIR == /run/lock/omarchy-windows-vm-work ]] || fail "named lock dir not derived"
+# A test runtime is not the production one, so its lock lives below the runtime
+# base and is owned by the caller; production keeps the root-owned /run/lock one.
+[[ $VM_LOCK_DIR == "$OMARCHY_WINDOWS_DIR/.locks/work" ]] || fail "named lock dir not derived"
 [[ $CREDENTIALS_FILE == "$HOME/.config/windows/credentials-work" ]] || fail "named credentials path not derived"
 [[ $COMPOSE_FILE == "$OMARCHY_WINDOWS_DIR/instances/work/docker-compose.yml" ]] || fail "named compose path not derived"
 [[ $INSTANCE_STORAGE == "$HOME/.windows-work" ]] || fail "named storage source not derived"
@@ -398,3 +400,44 @@ rm -f "$COMPOSE_FILE" "$CREDENTIALS_FILE"
 ensure_compose >/dev/null 2>&1 && fail "ensure_compose rebuilt without credentials"
 [[ -f $COMPOSE_FILE ]] && fail "a compose was written with no credentials to put in it"
 pass "a rebuild without credentials is refused, not guessed"
+
+# --- a compose without settings is still an instance -------------------------
+# The writer publishes the compose first. A process killed between the two
+# renames leaves a compose and no settings; reading only instance.conf called
+# that absent, and the next create wrote over it. The directory belongs to a
+# machine that was being created, so create refuses instead of overwriting.
+
+select_instance half
+create_windows half --version 11 --ram 4G --cores 2 --disk 64G >/dev/null 2>&1 ||
+  fail "create for the interrupted case failed"
+saved=$(cat "$COMPOSE_FILE")
+rm -f "$INSTANCE_CONF"
+instance_exists || fail "a compose with no settings was reported absent"
+set +e
+out=$(create_windows half --version 10 --ram 8G --cores 4 --disk 64G 2>&1)
+rc=$?
+set -e
+[[ $rc == 1 ]] || fail "create over an interrupted instance should refuse (rc $rc): $out"
+grep -q "already exists" <<<"$out" || fail "the refusal does not say the name is taken: $out"
+grep -q "interrupted" <<<"$out" || fail "the refusal does not name the interrupted create: $out"
+[[ $(cat "$COMPOSE_FILE") == "$saved" ]] || fail "the interrupted instance's compose was overwritten"
+pass "an interrupted create is detected and never overwritten"
+
+# --- damaged settings are never rebuilt from defaults ------------------------
+# A rebuild takes every value from instance.conf. A missing line used to fall
+# back to 4G/2/64G/UTC and INTERNET=on, so a damaged offline instance could come
+# back with network access. Missing or invalid settings now fail closed.
+
+select_instance broken
+create_windows broken --version 11 --ram 4G --cores 2 --disk 64G --no-internet >/dev/null 2>&1 ||
+  fail "create for the damaged-settings case failed"
+rm -f "$COMPOSE_FILE"
+sed -i '/^INTERNET=/d' "$INSTANCE_CONF"
+set +e
+out=$(ensure_compose 2>&1)
+rc=$?
+set -e
+[[ $rc == 1 ]] || fail "ensure_compose rebuilt from settings with no INTERNET line (rc $rc): $out"
+grep -q "INTERNET" <<<"$out" || fail "the refusal does not name the missing field: $out"
+[[ -f $COMPOSE_FILE ]] && fail "a compose was guessed from a damaged settings file"
+pass "a damaged settings file is refused, not completed with defaults"

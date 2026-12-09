@@ -24,6 +24,17 @@ a symlink, a mount point, or outside the expected pair, and removal proves there
 are no bind aliases before deleting anything. `test_windows_vm_compose.sh` and
 `test_windows_vm_mount_boundary.sh` cover the writer and the EUID-0 boundary.
 
+**Clearing an unfinished instance never crosses a mount.** A directory with no
+settings is the debris of an interrupted create or remove, and clearing it runs
+`find -delete` as root. `-xdev` stops at a filesystem boundary but follows a bind
+mount of the same filesystem, so the clear derives the caller's storage and shared
+paths (the privileged entry starts with them empty), releases both anchors, refuses
+while anything else is still mounted below the tree, and takes the instance lock,
+re-reading the settings under it: a create that published them meanwhile is a
+machine, not debris. `tests/shell/test_windows_vm_clear_runtime.sh` builds real
+binds in a mount namespace and proves both the refusal and that the caller's data
+survives.
+
 **The container image is immutable.** `IMAGE` is a `repo:tag@sha256:<digest>`
 pin, and the privileged writer refuses to emit a compose for anything else. The
 container gets `/dev/kvm`, `/dev/net/tun`, `NET_ADMIN` and writable guest storage
@@ -51,6 +62,16 @@ pair, lock directory and storage folders. The default instance keeps the histori
 layout so an install created before instances existed still matches.
 `tests/shell/test_windows_vm_instances.sh` checks name validation, the derived
 paths and ports, and the read-only listing.
+
+**The settings are the instance; the compose is generated from them.** The
+privileged writer publishes the compose first and the settings second, so a kill
+between the two renames leaves a compose with no settings. Either file counts as
+the instance, so a create refuses instead of overwriting the half-made machine,
+and `remove` clears it. A compose is only rebuilt from a settings file that has
+every field the writer emits: a missing `INTERNET` line used to fall back to `on`,
+which could put a damaged offline instance back on the network.
+`tests/shell/test_windows_vm_instances.sh` covers the interrupted write, a missing
+line and the credentials refusal.
 
 **A name is a path, a container name and a lock name.** It is validated as
 `^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$` on the user side and again in the

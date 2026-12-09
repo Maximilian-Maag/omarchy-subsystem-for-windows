@@ -148,13 +148,15 @@ priv_target() {
 # policy is auth_admin (not auth_admin_keep), so each elevated action prompts:
 # a launch asks once to start and, unless authorization is still cached by the
 # agent, again to stop.
-# The lock serialises actions on a machine. A directory with no settings is not a
-# machine, and asking for its lock fails for the same reason it has to be cleared —
-# so clearing skips the lock, and every other action takes it.
+# The lock serialises actions on a machine. Clearing used to skip it because the
+# directory has no settings; the lock lives outside the instance, so the skip
+# bought nothing and left a clear racing a create that was publishing settings at
+# the same moment. Direct calls from the test harness are the one exception: the
+# lock directory is root-owned in production, and a test run cannot own it.
 run_priv() {
   local action="$1"
   shift
-  if [[ $action == clear_runtime ]]; then
+  if [[ $action == clear_runtime && ${OSW_TEST_PRIV_DIRECT:-0} == 1 ]] && ! is_production_runtime; then
     __priv_clear_runtime "$@"
   else
     with_vm_lock "__priv_${action}" "$@"
@@ -203,8 +205,13 @@ priv() {
 dc() { docker-compose -f "$COMPOSE_FILE" "$@"; }
 
 with_vm_lock() {
-  local fd rc=0
-  if ((EUID == 0)); then
+  local fd rc=0 owner=0
+  # Production keeps the lock below root-owned /run/lock; a test or development
+  # runtime keeps it below its own tree, owned by the account that runs it.
+  if ! is_production_runtime; then
+    owner=$(id -u)
+    install -d -m 0700 -- "$(dirname -- "$VM_LOCK_DIR")" "$VM_LOCK_DIR" || return 1
+  elif ((EUID == 0)); then
     assert_boundary_dir /run 0 && assert_boundary_dir /run/lock 0 || return 1
     if getent group docker >/dev/null 2>&1; then
       install -d -o root -g docker -m 0750 -- "$VM_LOCK_DIR" || return 1
@@ -212,7 +219,7 @@ with_vm_lock() {
       install -d -o root -g root -m 0700 -- "$VM_LOCK_DIR" || return 1
     fi
   fi
-  assert_boundary_dir "$VM_LOCK_DIR" 0 || return 1
+  assert_boundary_dir "$VM_LOCK_DIR" "$owner" || return 1
   # Flock the directory inode itself. Concurrent first callers may both run
   # install -d, but mkdir is atomic and they necessarily open the same stable
   # inode below the root-owned /run/lock parent.
@@ -300,11 +307,17 @@ select_instance() {
   GPU=off
   AUDIO=off
   # What instance.conf said, kept apart from the caller's arguments so a rebuild
-  # of a missing compose cannot take a setting from the shell that asked.
+  # of a missing compose cannot take a setting from the shell that asked. Each
+  # stays empty when the file has no usable line for it; ensure_compose treats an
+  # empty field as damage rather than as "use the default".
+  CONF_VERSION=""
   CONF_RAM=""
   CONF_CORES=""
   CONF_DISK=""
   CONF_TZ=""
+  CONF_INTERNET=""
+  CONF_WEB_PORT=""
+  CONF_RDP_PORT=""
   if [[ $name == default ]]; then
     RUNTIME_DIR=$RUNTIME_BASE
     PROJECT=windows
@@ -330,6 +343,12 @@ select_instance() {
     RDP_PORT=0
     USB_DEVICES=""
   fi
+  # A development or test runtime is owned by its caller, so its lock has to be
+  # owned by the caller too: a root-owned lock check would make every write and
+  # every removal fail without a prompt the caller never sees.
+  if ! is_production_runtime; then
+    VM_LOCK_DIR="$RUNTIME_BASE/.locks/$name"
+  fi
   COMPOSE_FILE="$RUNTIME_DIR/docker-compose.yml"
   INSTANCE_CONF="$RUNTIME_DIR/instance.conf"
   NETWORK_NAME="$PROJECT-net"
@@ -344,14 +363,14 @@ load_instance_conf() {
   [[ -f $INSTANCE_CONF ]] || return 0
   while IFS='=' read -r key value; do
     case "$key" in
-    VERSION) valid_version "$value" && VERSION=$value ;;
+    VERSION) valid_version "$value" && { VERSION=$value; CONF_VERSION=$value; } ;;
     RAM) valid_ram "$value" && CONF_RAM=$value ;;
     CORES) valid_cores "$value" && CONF_CORES=$value ;;
     DISK) valid_disk "$value" && CONF_DISK=$value ;;
     TZ) valid_tz "$value" && CONF_TZ=$value ;;
-    INTERNET) valid_internet "$value" && INTERNET=$value ;;
-    WEB_PORT) valid_port "$value" && WEB_PORT=$value ;;
-    RDP_PORT) valid_port "$value" && RDP_PORT=$value ;;
+    INTERNET) valid_internet "$value" && { INTERNET=$value; CONF_INTERNET=$value; } ;;
+    WEB_PORT) valid_port "$value" && { WEB_PORT=$value; CONF_WEB_PORT=$value; } ;;
+    RDP_PORT) valid_port "$value" && { RDP_PORT=$value; CONF_RDP_PORT=$value; } ;;
     USB) valid_usb "$value" && USB_DEVICES=$value ;;
     GPU) valid_toggle "$value" && GPU=$value ;;
     AUDIO) valid_toggle "$value" && AUDIO=$value ;;
@@ -359,11 +378,32 @@ load_instance_conf() {
   done <"$INSTANCE_CONF"
 }
 
-# True when the instance has settings on disk. The compose is not the instance:
-# it is generated from instance.conf, and a compose that went missing between the
-# two writes — an interrupted writer, a crash, a kill — must not read as "your VM
-# is gone" while its disk and credentials sit there.
-instance_exists() { [[ -f $INSTANCE_CONF ]]; }
+# True when anything a create published is on disk. The settings are the
+# instance's identity and the compose is generated from them, but the writer
+# publishes the compose first: a process killed between the two renames leaves a
+# compose with no settings. Reading only instance.conf called that "absent", and
+# the next create wrote over it. Either file means the directory belongs to a
+# machine mid-creation, and a create must refuse rather than overwrite it.
+instance_exists() { [[ -f $INSTANCE_CONF || -f $COMPOSE_FILE ]]; }
+
+# The keys a compose is rebuilt from. A missing or invalid line is damage, not a
+# reason to take the default: a guessed INTERNET would reconnect an offline guest,
+# and a guessed port pair would publish the console somewhere nobody chose.
+conf_missing_settings() {
+  local missing=()
+  [[ -n $CONF_VERSION ]] || missing+=(VERSION)
+  [[ -n $CONF_RAM ]] || missing+=(RAM)
+  [[ -n $CONF_CORES ]] || missing+=(CORES)
+  [[ -n $CONF_DISK ]] || missing+=(DISK)
+  [[ -n $CONF_TZ ]] || missing+=(TZ)
+  [[ -n $CONF_INTERNET ]] || missing+=(INTERNET)
+  [[ -n $CONF_WEB_PORT ]] || missing+=(WEB_PORT)
+  [[ -n $CONF_RDP_PORT ]] || missing+=(RDP_PORT)
+  ((${#missing[@]} == 0)) || {
+    printf '%s\n' "${missing[*]}"
+    return 1
+  }
+}
 
 # A VM whose settings survived but whose compose did not is rebuilt from those
 # settings rather than reported as not configured. Nothing in a compose is data:
@@ -372,13 +412,25 @@ instance_exists() { [[ -f $INSTANCE_CONF ]]; }
 # damaged file would be a different machine in the old one's place.
 ensure_compose() {
   [[ -f $COMPOSE_FILE ]] && return 0
-  [[ -f $INSTANCE_CONF ]] || return 1
+  if [[ ! -f $INSTANCE_CONF ]]; then
+    echo "$PROG: '$INSTANCE' has a compose but no settings; a create or a config was interrupted." >&2
+    echo "To clear it: $PROG remove $INSTANCE" >&2
+    return 1
+  fi
   # The file, not whatever the shell last held: create, config and a rebuild can
   # run in one process, and a compose built from stale globals would be the
   # previous settings under the current machine's name.
   load_instance_conf
-  local ram=${CONF_RAM:-4G} cores=${CONF_CORES:-2} disk=${CONF_DISK:-64G}
-  local tz=${CONF_TZ:-UTC} username password
+  local missing ram cores disk tz username password
+  if ! missing=$(conf_missing_settings); then
+    echo "$PROG: '$INSTANCE' settings are damaged or incomplete (missing or invalid: $missing)." >&2
+    echo "Not rebuilding a compose from a guess. Repair $INSTANCE_CONF, or remove the machine: $PROG remove $INSTANCE" >&2
+    return 1
+  fi
+  ram=$CONF_RAM
+  cores=$CONF_CORES
+  disk=$CONF_DISK
+  tz=$CONF_TZ
   username=$(read_credential USERNAME || true)
   password=$(read_credential PASSWORD || true)
   if [[ -z $username || -z $password ]]; then
@@ -1498,8 +1550,22 @@ __priv_status() { docker inspect --format='{{.State.Status}}' "$CONTAINER" 2>/de
 # the directory this tool created is removed — and nothing outside it is touched.
 __priv_clear_runtime() {
   [[ $INSTANCE != default ]] || return 1
+  # Only ever the confirmed debris directory below this instance's own name.
   [[ $RUNTIME_DIR == "$RUNTIME_BASE/instances/$INSTANCE" ]] || return 1
   [[ -d $RUNTIME_DIR && ! -L $RUNTIME_DIR ]] || return 1
+  # Every path this function deletes through is derived from the authenticated
+  # caller. Without this call EXPECTED_STORAGE and EXPECTED_SHARED are empty, and
+  # the storage refusal below would compare against "" and pass.
+  resolve_caller || return 1
+  [[ $EXPECTED_STORAGE == "$CALLER_DATA_ROOT/storage" ]] || return 1
+  [[ $EXPECTED_SHARED == "$CALLER_DATA_ROOT/shared" ]] || return 1
+  # This runs under the instance lock. A create that published settings between
+  # the caller's decision and this process turned the debris into a machine, and
+  # its configuration is not ours to delete.
+  if [[ -f $INSTANCE_CONF ]]; then
+    echo "$PROG: '$INSTANCE' gained settings while it was being cleared; not deleting it" >&2
+    return 1
+  fi
   # There is no compose here to check a plan against, so the one thing that must
   # not happen is clearing a directory out from under a machine that is still up.
   if docker inspect "$CONTAINER" >/dev/null 2>&1; then
@@ -1515,8 +1581,23 @@ __priv_clear_runtime() {
     echo "To delete it by hand: sudo rm -rf -- $EXPECTED_STORAGE $RUNTIME_DIR" >&2
     return 1
   fi
-  umount -- "$EXPECTED_SHARED" 2>/dev/null || true
-  umount -- "$EXPECTED_STORAGE" 2>/dev/null || true
+  # `find -xdev` stops at a filesystem boundary but follows a bind mount of the
+  # same filesystem, so a live directory bound into this tree would be deleted
+  # through the alias. Unmount the two anchors the tool creates, and refuse if
+  # anything else is still mounted below the tree — deletion never runs over a
+  # mount, whatever it aliases.
+  if mountpoint -q -- "$EXPECTED_SHARED" 2>/dev/null && ! umount -- "$EXPECTED_SHARED"; then
+    echo "$PROG: could not release the shared mount for '$INSTANCE'; nothing was deleted" >&2
+    return 1
+  fi
+  if mountpoint -q -- "$EXPECTED_STORAGE" 2>/dev/null && ! umount -- "$EXPECTED_STORAGE"; then
+    echo "$PROG: could not release the storage mount for '$INSTANCE'; nothing was deleted" >&2
+    return 1
+  fi
+  if [[ $(mount_layer_count "$RUNTIME_DIR") != 0 || $(mount_descendant_count "$RUNTIME_DIR") != 0 ]]; then
+    echo "$PROG: refusing to clear '$INSTANCE': a mount is still present below $RUNTIME_DIR" >&2
+    return 1
+  fi
   rmdir -- "$EXPECTED_STORAGE" "$EXPECTED_SHARED" "$MOUNT_ROOT/users" "$MOUNT_ROOT" 2>/dev/null || true
   # Depth-first so the anchors and the temp files a killed writer left can go:
   # a writer that died after mounting leaves empty directories several levels
@@ -1572,7 +1653,11 @@ __priv_remove() {
   docker rmi "$IMAGE" 2>/dev/null || true
   [[ $INTERNET != off ]] || docker network rm "$NETWORK_NAME" >/dev/null 2>&1 || true
   rm -f "$COMPOSE_FILE" "$INSTANCE_CONF"
-  rmdir -- "$EXPECTED_STORAGE" "$EXPECTED_SHARED" "$CALLER_DATA_ROOT" 2>/dev/null || true
+  # The caller's uid directory and the users/ and mounts/ parents are this
+  # instance's own scaffolding; leaving them behind makes the depth-one delete
+  # below fail on a directory no instance owns any more.
+  rmdir -- "$EXPECTED_STORAGE" "$EXPECTED_SHARED" "$CALLER_DATA_ROOT" \
+    "$USERS_DIR/$CALLER_UID" "$USERS_DIR" "$MOUNT_ROOT" 2>/dev/null || true
   # A named instance's runtime directory holds nothing else once its compose and
   # metadata are gone — except what a killed writer left: a .compose.XXXXXX temp,
   # a lock directory. rmdir cannot clear those, and failing quietly leaves a
@@ -2045,7 +2130,15 @@ remove_windows() {
   # settings on disk but no compose, rebuild one rather than delete a machine
   # whose storage was never verified. Without the settings there is nothing to
   # rebuild and nothing to keep.
-  if instance_exists && ensure_compose; then
+  if instance_exists; then
+    # Deletion checks its plan against the compose. A machine whose compose
+    # cannot be rebuilt is not debris: stop before touching anything, rather than
+    # clearing a root-owned directory whose storage was never verified.
+    if ! ensure_compose; then
+      echo "❌ '$INSTANCE' has settings but its compose cannot be rebuilt; nothing was deleted." >&2
+      echo "   Repair $INSTANCE_CONF, or inspect and delete the machine by hand." >&2
+      exit 1
+    fi
     priv remove || {
       echo "❌ Windows VM removal stopped before user-side cleanup; inspect the VM data before retrying." >&2
       exit 1
@@ -3271,6 +3364,10 @@ create_windows() {
 
   if instance_exists; then
     echo "$PROG: instance '$name' already exists" >&2
+    if [[ ! -f $INSTANCE_CONF && -f $COMPOSE_FILE ]]; then
+      echo "A previous create was interrupted after writing the compose and before the settings." >&2
+      echo "Clear it first: $PROG remove $name" >&2
+    fi
     return 1
   fi
 

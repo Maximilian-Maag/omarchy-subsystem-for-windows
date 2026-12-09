@@ -305,6 +305,14 @@ git diff bin/omarchy-subsystem-for-windows
 make test
 ```
 
+Removal never trusts a path it can reach through a mount. The storage and shared
+folders are bind-mounted from the caller's home into root-owned anchors; removal
+re-proves both anchor identities, unbinds them, and deletes only through the
+anchors. A directory left behind by an interrupted create is cleared the same way:
+the caller's paths are re-derived, the anchors are released, and the clear refuses
+while any mount is still present below the tree, so `find -delete` can never walk
+into a live directory through a same-filesystem bind alias.
+
 ## Tests
 
 ```bash
