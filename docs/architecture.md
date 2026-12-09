@@ -63,6 +63,16 @@ layout so an install created before instances existed still matches.
 `tests/shell/test_windows_vm_instances.sh` checks name validation, the derived
 paths and ports, and the read-only listing.
 
+**The settings are the instance; the compose is generated from them.** The
+privileged writer publishes the compose first and the settings second, so a kill
+between the two renames leaves a compose with no settings. Either file counts as
+the instance, so a create refuses instead of overwriting the half-made machine,
+and `remove` clears it. A compose is only rebuilt from a settings file that has
+every field the writer emits: a missing `INTERNET` line used to fall back to `on`,
+which could put a damaged offline instance back on the network.
+`tests/shell/test_windows_vm_instances.sh` covers the interrupted write, a missing
+line and the credentials refusal.
+
 **A name is a path, a container name and a lock name.** It is validated as
 `^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$` on the user side and again in the
 privileged writer. `test_windows_vm_instances.sh` rejects dots, slashes, uppercase

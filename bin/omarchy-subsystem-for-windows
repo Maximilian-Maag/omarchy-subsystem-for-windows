@@ -307,11 +307,17 @@ select_instance() {
   GPU=off
   AUDIO=off
   # What instance.conf said, kept apart from the caller's arguments so a rebuild
-  # of a missing compose cannot take a setting from the shell that asked.
+  # of a missing compose cannot take a setting from the shell that asked. Each
+  # stays empty when the file has no usable line for it; ensure_compose treats an
+  # empty field as damage rather than as "use the default".
+  CONF_VERSION=""
   CONF_RAM=""
   CONF_CORES=""
   CONF_DISK=""
   CONF_TZ=""
+  CONF_INTERNET=""
+  CONF_WEB_PORT=""
+  CONF_RDP_PORT=""
   if [[ $name == default ]]; then
     RUNTIME_DIR=$RUNTIME_BASE
     PROJECT=windows
@@ -357,14 +363,14 @@ load_instance_conf() {
   [[ -f $INSTANCE_CONF ]] || return 0
   while IFS='=' read -r key value; do
     case "$key" in
-    VERSION) valid_version "$value" && VERSION=$value ;;
+    VERSION) valid_version "$value" && { VERSION=$value; CONF_VERSION=$value; } ;;
     RAM) valid_ram "$value" && CONF_RAM=$value ;;
     CORES) valid_cores "$value" && CONF_CORES=$value ;;
     DISK) valid_disk "$value" && CONF_DISK=$value ;;
     TZ) valid_tz "$value" && CONF_TZ=$value ;;
-    INTERNET) valid_internet "$value" && INTERNET=$value ;;
-    WEB_PORT) valid_port "$value" && WEB_PORT=$value ;;
-    RDP_PORT) valid_port "$value" && RDP_PORT=$value ;;
+    INTERNET) valid_internet "$value" && { INTERNET=$value; CONF_INTERNET=$value; } ;;
+    WEB_PORT) valid_port "$value" && { WEB_PORT=$value; CONF_WEB_PORT=$value; } ;;
+    RDP_PORT) valid_port "$value" && { RDP_PORT=$value; CONF_RDP_PORT=$value; } ;;
     USB) valid_usb "$value" && USB_DEVICES=$value ;;
     GPU) valid_toggle "$value" && GPU=$value ;;
     AUDIO) valid_toggle "$value" && AUDIO=$value ;;
@@ -372,11 +378,32 @@ load_instance_conf() {
   done <"$INSTANCE_CONF"
 }
 
-# True when the instance has settings on disk. The compose is not the instance:
-# it is generated from instance.conf, and a compose that went missing between the
-# two writes — an interrupted writer, a crash, a kill — must not read as "your VM
-# is gone" while its disk and credentials sit there.
-instance_exists() { [[ -f $INSTANCE_CONF ]]; }
+# True when anything a create published is on disk. The settings are the
+# instance's identity and the compose is generated from them, but the writer
+# publishes the compose first: a process killed between the two renames leaves a
+# compose with no settings. Reading only instance.conf called that "absent", and
+# the next create wrote over it. Either file means the directory belongs to a
+# machine mid-creation, and a create must refuse rather than overwrite it.
+instance_exists() { [[ -f $INSTANCE_CONF || -f $COMPOSE_FILE ]]; }
+
+# The keys a compose is rebuilt from. A missing or invalid line is damage, not a
+# reason to take the default: a guessed INTERNET would reconnect an offline guest,
+# and a guessed port pair would publish the console somewhere nobody chose.
+conf_missing_settings() {
+  local missing=()
+  [[ -n $CONF_VERSION ]] || missing+=(VERSION)
+  [[ -n $CONF_RAM ]] || missing+=(RAM)
+  [[ -n $CONF_CORES ]] || missing+=(CORES)
+  [[ -n $CONF_DISK ]] || missing+=(DISK)
+  [[ -n $CONF_TZ ]] || missing+=(TZ)
+  [[ -n $CONF_INTERNET ]] || missing+=(INTERNET)
+  [[ -n $CONF_WEB_PORT ]] || missing+=(WEB_PORT)
+  [[ -n $CONF_RDP_PORT ]] || missing+=(RDP_PORT)
+  ((${#missing[@]} == 0)) || {
+    printf '%s\n' "${missing[*]}"
+    return 1
+  }
+}
 
 # A VM whose settings survived but whose compose did not is rebuilt from those
 # settings rather than reported as not configured. Nothing in a compose is data:
@@ -385,13 +412,25 @@ instance_exists() { [[ -f $INSTANCE_CONF ]]; }
 # damaged file would be a different machine in the old one's place.
 ensure_compose() {
   [[ -f $COMPOSE_FILE ]] && return 0
-  [[ -f $INSTANCE_CONF ]] || return 1
+  if [[ ! -f $INSTANCE_CONF ]]; then
+    echo "$PROG: '$INSTANCE' has a compose but no settings; a create or a config was interrupted." >&2
+    echo "To clear it: $PROG remove $INSTANCE" >&2
+    return 1
+  fi
   # The file, not whatever the shell last held: create, config and a rebuild can
   # run in one process, and a compose built from stale globals would be the
   # previous settings under the current machine's name.
   load_instance_conf
-  local ram=${CONF_RAM:-4G} cores=${CONF_CORES:-2} disk=${CONF_DISK:-64G}
-  local tz=${CONF_TZ:-UTC} username password
+  local missing ram cores disk tz username password
+  if ! missing=$(conf_missing_settings); then
+    echo "$PROG: '$INSTANCE' settings are damaged or incomplete (missing or invalid: $missing)." >&2
+    echo "Not rebuilding a compose from a guess. Repair $INSTANCE_CONF, or remove the machine: $PROG remove $INSTANCE" >&2
+    return 1
+  fi
+  ram=$CONF_RAM
+  cores=$CONF_CORES
+  disk=$CONF_DISK
+  tz=$CONF_TZ
   username=$(read_credential USERNAME || true)
   password=$(read_credential PASSWORD || true)
   if [[ -z $username || -z $password ]]; then
@@ -3325,6 +3364,10 @@ create_windows() {
 
   if instance_exists; then
     echo "$PROG: instance '$name' already exists" >&2
+    if [[ ! -f $INSTANCE_CONF && -f $COMPOSE_FILE ]]; then
+      echo "A previous create was interrupted after writing the compose and before the settings." >&2
+      echo "Clear it first: $PROG remove $name" >&2
+    fi
     return 1
   fi
 
