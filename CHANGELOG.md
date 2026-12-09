@@ -41,6 +41,25 @@
   instance named as still being prepared and the console URL that shows the
   progress. A boot that is being waited for announces itself on stdout, so the
   panel shows that the wait is happening instead of the line from before it.
+- `osw remove` on a machine whose compose cannot be rebuilt (damaged settings,
+  missing credentials) fell through to the "clear the debris" branch and deleted
+  the machine's configuration and disk without ever checking a plan. It stops and
+  says what is wrong; only a directory with no settings at all is ever cleared.
+- A test or development runtime could not take an instance lock at all: the lock
+  path and its ownership were hard-coded for the production `/run/lock` tree. Such
+  a runtime now keeps its lock under its own base, owned by the account that runs
+  it, so `write_compose` and `remove` work outside a root install.
+
+### Security
+
+- Clearing the debris of an interrupted create runs `find -delete` over a
+  root-owned tree. `-xdev` stops at a filesystem boundary but follows a bind mount
+  of the same filesystem, so an anchor that was still mounted made the clear walk
+  into the caller's live directory. The clear now derives the caller's storage and
+  shared paths (they were empty in the privileged entry, which made the storage
+  refusal compare against `""`), releases both anchors and refuses if anything is
+  still mounted below the tree, and takes the instance lock, re-reading the
+  settings under it so a create that finished meanwhile is not deleted.
 
 ## [0.3.0] - 2026-12-02
 

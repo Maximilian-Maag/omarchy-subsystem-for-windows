@@ -7,6 +7,19 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 
+# Removal rebuilds a missing compose through the privileged writer, which binds
+# the caller's two data directories. A mount namespace is what lets that happen
+# without root; without one the rebuild fails and the suite would be testing the
+# fallback instead of the removal.
+if [[ ${OMARCHY_WINDOWS_TEST_NAMESPACE:-0} != 1 ]]; then
+  if unshare --user --map-current-user --keep-caps --mount true 2>/dev/null; then
+    exec env OMARCHY_WINDOWS_TEST_NAMESPACE=1 \
+      unshare --user --map-current-user --keep-caps --mount --propagation private bash "$0"
+  fi
+  skip "unprivileged mount namespaces unavailable; skipping Windows VM removal tests"
+  exit 0
+fi
+
 TMPT=$(mktemp -d)
 trap 'rm -rf "$TMPT"' EXIT
 export HOME="$TMPT/home"
@@ -31,7 +44,7 @@ fixture() {
   # A created instance has credentials; removal needs them only when it has to
   # rebuild a missing compose first, which the leftover-temp case below does.
   printf 'USERNAME=docker\nPASSWORD=admin\n' >"$HOME/.config/windows/credentials-work"
-  mkdir -p "$HOME/.windows-work"
+  mkdir -p "$HOME/.windows-work" "$HOME/Windows-work"
 }
 
 # --- without --yes the question is still asked, and a refusal stops it -------
@@ -108,6 +121,22 @@ set -e
 [[ $rc == 0 ]] || fail "remove --yes clears an instance whose writer left a temp (rc $rc): $out"
 [[ -d $OMARCHY_WINDOWS_DIR/instances/work ]] && fail "a leftover temp kept the instance directory alive"
 pass "a temp file left by a killed write does not keep the directory alive"
+
+# --- a machine whose compose cannot be rebuilt is not debris ------------------
+# Settings on disk, no compose, and no credentials to rebuild it with: removal
+# used to fall through to the "clear the debris" branch and delete the machine's
+# configuration and disk. It stops instead and says so.
+fixture
+rm -f "$HOME/.config/windows/credentials-work"
+set +e
+out=$(bash "$ENGINE" remove --yes work 2>&1)
+rc=$?
+set -e
+[[ $rc == 1 ]] || fail "remove should refuse a machine it cannot rebuild (rc $rc): $out"
+grep -q "cannot be rebuilt" <<<"$out" || fail "the refusal does not say why: $out"
+[[ -f $OMARCHY_WINDOWS_DIR/instances/work/instance.conf ]] || fail "the settings were deleted"
+[[ -d $HOME/.windows-work ]] || fail "a machine whose plan could not be verified lost its user files"
+pass "a machine whose compose cannot be rebuilt is stopped, not cleared as debris"
 
 # --- status names the way out of a stranded directory ------------------------
 mkdir -p "$OMARCHY_WINDOWS_DIR/instances/left"
