@@ -193,7 +193,9 @@ pass "instances listing reports the metadata in plain and json form"
 select_instance work
 resolve_caller >/dev/null || fail "named instance could not resolve the caller"
 [[ $RUNTIME_DIR == "$OMARCHY_WINDOWS_DIR/instances/work" ]] || fail "named runtime dir not derived"
-[[ $VM_LOCK_DIR == /run/lock/omarchy-windows-vm-work ]] || fail "named lock dir not derived"
+# A test runtime is not the production one, so its lock lives below the runtime
+# base and is owned by the caller; production keeps the root-owned /run/lock one.
+[[ $VM_LOCK_DIR == "$OMARCHY_WINDOWS_DIR/.locks/work" ]] || fail "named lock dir not derived"
 [[ $CREDENTIALS_FILE == "$HOME/.config/windows/credentials-work" ]] || fail "named credentials path not derived"
 [[ $COMPOSE_FILE == "$OMARCHY_WINDOWS_DIR/instances/work/docker-compose.yml" ]] || fail "named compose path not derived"
 [[ $INSTANCE_STORAGE == "$HOME/.windows-work" ]] || fail "named storage source not derived"

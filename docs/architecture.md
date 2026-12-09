@@ -24,6 +24,17 @@ a symlink, a mount point, or outside the expected pair, and removal proves there
 are no bind aliases before deleting anything. `test_windows_vm_compose.sh` and
 `test_windows_vm_mount_boundary.sh` cover the writer and the EUID-0 boundary.
 
+**Clearing an unfinished instance never crosses a mount.** A directory with no
+settings is the debris of an interrupted create or remove, and clearing it runs
+`find -delete` as root. `-xdev` stops at a filesystem boundary but follows a bind
+mount of the same filesystem, so the clear derives the caller's storage and shared
+paths (the privileged entry starts with them empty), releases both anchors, refuses
+while anything else is still mounted below the tree, and takes the instance lock,
+re-reading the settings under it: a create that published them meanwhile is a
+machine, not debris. `tests/shell/test_windows_vm_clear_runtime.sh` builds real
+binds in a mount namespace and proves both the refusal and that the caller's data
+survives.
+
 **The container image is immutable.** `IMAGE` is a `repo:tag@sha256:<digest>`
 pin, and the privileged writer refuses to emit a compose for anything else. The
 container gets `/dev/kvm`, `/dev/net/tun`, `NET_ADMIN` and writable guest storage
