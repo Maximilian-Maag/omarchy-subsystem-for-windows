@@ -33,6 +33,13 @@
 
 ### Fixed
 
+- The panel remembered a save's or a create's draft before its command had
+  started, so a second press could leave a pending draft for a request that was
+  never sent, and the next completion would consume it. Every request now carries
+  a token, the draft is recorded only once the command started, a completion
+  carrying another request's token is ignored, and the panel's `launch` IPC entry
+  goes through the same one-command-at-a-time guard and answers `busy` instead of
+  reporting a launch it did not start.
 - A create killed between publishing the compose and recording the settings left
   an instance the next create treated as absent and overwrote. Either file now
   means the instance exists; create refuses and says a previous create was

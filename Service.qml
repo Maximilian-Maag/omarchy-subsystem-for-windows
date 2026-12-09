@@ -42,6 +42,11 @@ Item {
   // whose turn it is instead of overwriting the command of a live process.
   readonly property bool busy: action.running
 
+  // Identifies the request in flight. One process carries one command, and the
+  // completion it reports belongs to that request and no other: a callback left
+  // behind by an earlier request can never be invoked against a later one.
+  property int actionToken: 0
+
   function refresh() {
     if (probe.running) {
       refreshQueued = true
@@ -77,13 +82,13 @@ Item {
   function run(args, onDone) {
     if (busy) return false
     progress = ""
+    actionToken += 1
     action.command = ["osw"].concat(args)
+    action.requestToken = actionToken
     action.onExit = onDone
     action.running = true
     return true
   }
-
-  property var onExit: null
 
   Process {
     id: probe
@@ -111,6 +116,9 @@ Item {
   Process {
     id: action
     property var onExit: null
+    // The token of the request this process was started for; onExited reports it
+    // back so the caller can tell its own completion from a stale one.
+    property int requestToken: 0
     // Read line by line, not at the end: the line that matters ("this may
     // prompt for authorization") is printed before the wait it describes.
     stdout: SplitParser {
@@ -129,7 +137,8 @@ Item {
       if (code !== 0 && root.lastError === "")
         root.lastError = "exit " + code
       root.progress = ""
-      if (typeof action.onExit === "function") action.onExit(code)
+      var token = action.requestToken
+      if (typeof action.onExit === "function") action.onExit(code, token)
       action.onExit = null
       root.refresh()
     }
