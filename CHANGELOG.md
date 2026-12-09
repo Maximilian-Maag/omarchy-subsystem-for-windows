@@ -19,6 +19,12 @@
 
 ### Changed
 
+- Installing the `.exe` handler no longer makes it the default for the four
+  Windows program types: that replaced whatever the person had (wine, another VM)
+  and uninstall never put it back. `./install.sh --associate-exe` is now the
+  separate choice that takes the type over, records the handler it replaces in
+  `~/.config/omarchy-subsystem-for-windows/exe-associations`, and `--uninstall`
+  restores it while this install still holds the type.
 - Deleting a machine asks for its name, typed into a field, instead of asking for
   a second press on the same control. The bin sits one key from a running
   machine's Stop, and the old confirmation was satisfied by the two clicks of one
