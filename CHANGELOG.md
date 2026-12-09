@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-09
+
 ### Added
 
 - Windows programs as desktop windows: `osw app add|list|remove|run|stop|doctor`
