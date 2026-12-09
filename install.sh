@@ -3,6 +3,7 @@
 # re-run to update:
 #
 #   ./install.sh                     install / update the CLI
+#   ./install.sh --associate-exe     ... and make this the default .exe handler
 #   ./install.sh --uninstall         remove what this script installed
 #   PREFIX=/somewhere ./install.sh   install under another prefix (tests)
 #
@@ -85,7 +86,50 @@ unassociate_mime() {
   sed -i -e "\|=${DESKTOP_NAME}$|d" -e "s|${DESKTOP_NAME};||g" -- "$file"
 }
 
+# Where the handler each type had before this script took it over is written.
+ASSOC_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-subsystem-for-windows/exe-associations"
+
+# Taking a type over is a choice, never a side effect of installing: the entry
+# is offered to the desktop, and only --associate-exe makes it the default. The
+# handler in place before the takeover is written down first, so --uninstall can
+# put it back. A re-run sees this script's own entry and records nothing, which
+# is what keeps the user's original handler from being overwritten by ours.
+record_mime_defaults() {
+  local mime current
+  mkdir -p -- "$(dirname -- "$ASSOC_FILE")" || return 1
+  [[ -f $ASSOC_FILE ]] || : >"$ASSOC_FILE" || return 1
+  for mime in $(desktop_mimes); do
+    current=$(xdg-mime query default "$mime" 2>/dev/null || true)
+    [[ $current == "$DESKTOP_NAME" ]] && continue
+    grep -qF "$mime=" -- "$ASSOC_FILE" || printf '%s=%s\n' "$mime" "$current" >>"$ASSOC_FILE"
+  done
+}
+
+# Put back what the takeover replaced, but only while this script still holds the
+# type: a handler the user chose afterwards is theirs to keep.
+restore_mime_defaults() {
+  local mime value current
+  [[ -f $ASSOC_FILE ]] || return 0
+  while IFS='=' read -r mime value; do
+    [[ -n $mime ]] || continue
+    current=$(xdg-mime query default "$mime" 2>/dev/null || true)
+    if [[ -z $value ]]; then
+      [[ $current == "$DESKTOP_NAME" ]] || continue
+    elif [[ $current != "$DESKTOP_NAME" && -n $current ]]; then
+      continue
+    fi
+    if [[ -n $value ]]; then
+      xdg-mime default "$value" "$mime" 2>/dev/null || true
+    fi
+  done <"$ASSOC_FILE"
+  rm -f -- "$ASSOC_FILE"
+  rmdir -- "$(dirname -- "$ASSOC_FILE")" 2>/dev/null || true
+}
+
 uninstall() {
+  # Handlers this script took over go back before its entry does: the query for
+  # the current default has to run while the entry is still installed.
+  restore_mime_defaults
   # The desktop entry and keybinding first: they point at the commands this
   # script installed, so they must not outlive them.
   local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -152,10 +196,20 @@ uninstall() {
   fi
 }
 
-if [[ ${1:-} == --uninstall ]]; then
+ASSOCIATE_EXE=0
+case "${1:-}" in
+--uninstall)
   uninstall
   exit 0
-fi
+  ;;
+--associate-exe)
+  ASSOCIATE_EXE=1
+  ;;
+"") ;;
+*)
+  die "unknown option: $1 (try --associate-exe or --uninstall)"
+  ;;
+esac
 
 [[ -f $BIN_SRC ]] || die "engine not found at $BIN_SRC"
 [[ -x $BIN_SRC ]] || die "engine is not executable: $BIN_SRC"
@@ -235,14 +289,24 @@ EOF
   rm -f -- "$desktop_tmp"
   echo "  Installed $desktop."
 
-  # The default handler for those types. A file manager reads the same database,
-  # so this is what makes a double click land here instead of nowhere.
-  mimes=()
-  while read -r mime; do mimes+=("$mime"); done < <(desktop_mimes)
-  if command -v xdg-mime >/dev/null 2>&1; then
-    for mime in "${mimes[@]}"; do
-      xdg-mime default "$DESKTOP_NAME" "$mime" 2>/dev/null || true
-    done
+  # The entry declares the .exe and installer types, so a file manager offers it.
+  # It only becomes the default when asked: taking a type over replaces whatever
+  # the user had (wine, a Windows VM of their own), and that is a choice, not an
+  # install side effect. --associate-exe records the handler it replaces so
+  # --uninstall can restore it.
+  if ((ASSOCIATE_EXE)); then
+    if command -v xdg-mime >/dev/null 2>&1; then
+      record_mime_defaults
+      while read -r mime; do
+        xdg-mime default "$DESKTOP_NAME" "$mime" 2>/dev/null || true
+      done < <(desktop_mimes)
+      echo "  Made the default handler for .exe and installer files."
+    else
+      echo "  NOTE: xdg-mime is missing, so the handler was not made the default."
+    fi
+  else
+    echo "  The handler is installed but is not the default; a double click still"
+    echo "  opens it only when chosen. Make it the default: ./install.sh --associate-exe"
   fi
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" 2>/dev/null || true
 

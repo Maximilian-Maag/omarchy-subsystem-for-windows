@@ -36,16 +36,17 @@ pass "install.sh copies a real, executable engine under PREFIX"
 [[ -f $DESKTOP ]] || fail "no .desktop entry was written"
 grep -qF "Exec=$HANDLER %f" "$DESKTOP" || fail "the entry does not point at the handler"
 grep -qF "application/x-ms-dos-executable" "$DESKTOP" || fail "the entry claims no .exe mime type"
-grep -q "x-ms-dos-executable=osw-windows-program.desktop" \
-  "$XDG_CONFIG_HOME/mimeapps.list" 2>/dev/null ||
-  fail "the .exe type is not associated with the entry"
+# Installing offers the handler; it does not take the type over. Replacing a
+# user's handler (wine, another VM) is a choice, so only --associate-exe sets it.
+grep -q "osw-windows-program" "$XDG_CONFIG_HOME/mimeapps.list" 2>/dev/null &&
+  fail "install.sh made itself the .exe handler without being asked" || true
 # A desktop entry is "key=value" lines. A colon is not a separator, so a marker
 # written that way is an invalid line that every reader of the entry logs.
 grep -qF 'X-Omarchy-Plugin=maximilian-maag.subsystem-for-windows' "$DESKTOP" ||
   fail "the entry carries no valid plugin marker" "$(cat "$DESKTOP")"
 ! grep -qF 'X-Omarchy-Plugin: ' "$DESKTOP" ||
   fail "the entry still carries the colon marker, which no parser accepts"
-pass "a double click on a .exe lands on this handler"
+pass "the .exe handler is offered but not forced on the user"
 
 [[ -f $KEYS ]] || fail "no keybinding file was written"
 grep -qF 'SUPER + ALT + W' "$KEYS" || fail "the keybinding file names no key"
@@ -62,6 +63,30 @@ cmp -s "$ROOT/bin/omarchy-subsystem-for-windows" "$DEST" ||
   fail "the second install changed the engine"
 pass "install.sh is idempotent"
 
+# --- taking the type over, when asked ------------------------------------------
+# A handler the person already had (wine here) is recorded before the takeover
+# and put back by --uninstall. The plugin's own entry never becomes the recorded
+# "previous" handler, so a second install cannot erase the original.
+# xdg-mime only honours a recorded handler that resolves to a real application
+# entry on this system, so the suite plants one instead of relying on the host.
+printf '[Desktop Entry]\nType=Application\nName=Wine\nExec=/bin/true %%f\n' \
+  >"$XDG_DATA_HOME/applications/wine.desktop"
+printf '[Default Applications]\napplication/x-ms-dos-executable=wine.desktop\n' \
+  >"$XDG_CONFIG_HOME/mimeapps.list"
+bash "$ROOT/install.sh" --associate-exe >"$work/associate.log" 2>&1 ||
+  fail "install.sh --associate-exe exited non-zero" "$(cat "$work/associate.log")"
+grep -q "x-ms-dos-executable=osw-windows-program.desktop" "$XDG_CONFIG_HOME/mimeapps.list" ||
+  fail "the .exe type is not associated with the entry after --associate-exe"
+grep -qF "application/x-ms-dos-executable=wine.desktop" \
+  "$XDG_CONFIG_HOME/omarchy-subsystem-for-windows/exe-associations" ||
+  fail "the replaced handler was not recorded"
+bash "$ROOT/install.sh" --associate-exe >"$work/associate2.log" 2>&1 ||
+  fail "a second --associate-exe exited non-zero"
+grep -qF "application/x-ms-dos-executable=wine.desktop" \
+  "$XDG_CONFIG_HOME/omarchy-subsystem-for-windows/exe-associations" ||
+  fail "a second install overwrote the recorded original handler"
+pass "--associate-exe takes the type over and records what it replaced"
+
 # --- uninstall -----------------------------------------------------------------
 bash "$ROOT/install.sh" --uninstall >"$work/uninstall.log" 2>&1 ||
   fail "uninstall exited non-zero" "$(cat "$work/uninstall.log")"
@@ -75,7 +100,11 @@ grep -q -- '-- my own config' "$XDG_CONFIG_HOME/hypr/hyprland.lua" ||
   fail "uninstall damaged the rest of hyprland.lua"
 grep -q "osw-windows-program" "$XDG_CONFIG_HOME/mimeapps.list" 2>/dev/null &&
   fail "uninstall left the .exe association behind" || true
-pass "uninstall removes the installed copy"
+grep -q "x-ms-dos-executable=wine.desktop" "$XDG_CONFIG_HOME/mimeapps.list" ||
+  fail "uninstall did not restore the handler it had replaced"
+[[ ! -e $XDG_CONFIG_HOME/omarchy-subsystem-for-windows/exe-associations ]] ||
+  fail "uninstall left the recorded associations behind"
+pass "uninstall removes the installed copy and restores the previous handler"
 
 # An entry written by an earlier release carries the marker with a colon. It is
 # the same file, so it must not survive the uninstall just because its marker

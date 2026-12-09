@@ -46,7 +46,12 @@ omarchy plugin remove maximilian-maag.subsystem-for-windows --yes
 `./install.sh` also installs the `.exe` handler (`osw-open-exe`), a `.desktop`
 entry that claims the Windows program types, and the keybinding above; all three
 belong to the user, so run the script as yourself rather than through `sudo`.
-`--uninstall` removes them again, and it leaves the engine alone if the file on
+Claiming a type is not the same as taking it over: install only offers the entry,
+and `./install.sh --associate-exe` is the separate choice that makes it the default
+for `.exe` and installer files. That path records the handler it replaced, and
+`--uninstall` puts it back while this install still holds the type; a handler the
+person chose afterwards is left alone. `--uninstall` removes the installed files
+again, and it leaves the engine alone if the file on
 PATH differs from this
 checkout, so an unrelated command with the same name is never deleted. Instances
 are not touched: `osw remove <name>` disposes of one.

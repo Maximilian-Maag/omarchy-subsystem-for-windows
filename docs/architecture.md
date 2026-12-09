@@ -186,6 +186,16 @@ be there: the handler asks the panel when its plugin directory exists and
 terminal. It resolves the path first — the panel is another process with another
 working directory — and it refuses a missing file before anything starts.
 
+**Offering the handler is separate from defaulting to it.** Installing the entry
+only adds a candidate; `--associate-exe` is the explicit choice that writes it
+into `mimeapps.list` for the four executable and installer types. Before it does,
+the handler each type had is recorded in
+`~/.config/omarchy-subsystem-for-windows/exe-associations`, and `--uninstall`
+restores it — but only while this install still holds the type, so a choice made
+afterwards is never overwritten. `tests/shell/test_install.sh` plants a competing
+entry, takes the type over, re-runs the install and proves the original survives
+the record, then uninstalls and proves it is back.
+
 **The dialog is a mode of the same panel, not a second window.** `openExe <file>`
 sets the mode, stores the file's base name for display, and the panel renders the
 pick list with the rows' controls hidden: in this mode a row is a button, not a
