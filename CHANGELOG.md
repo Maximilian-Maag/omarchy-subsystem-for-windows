@@ -27,6 +27,15 @@
 
 ### Fixed
 
+- A create killed between publishing the compose and recording the settings left
+  an instance the next create treated as absent and overwrote. Either file now
+  means the instance exists; create refuses and says a previous create was
+  interrupted, and `remove` clears it.
+- Rebuilding a missing compose took defaults (4G, 2 cores, 64G, UTC and
+  `INTERNET=on`) for every settings line it could not read, so a damaged offline
+  instance could come back with network access. The rebuild now requires every
+  field it writes and names the ones that are missing or invalid; a guessed
+  compose is never produced.
 - The plugin's launchers (`osw-windows-program.desktop` and one per
   `osw app add`) carried their marker as `X-Omarchy-Plugin: <id>`. A desktop
   entry is `key=value` lines, so that line was invalid and desktop parsers logged
