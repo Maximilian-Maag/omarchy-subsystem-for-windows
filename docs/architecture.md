@@ -192,9 +192,15 @@ into `mimeapps.list` for the four executable and installer types. Before it does
 the handler each type had is recorded in
 `~/.config/omarchy-subsystem-for-windows/exe-associations`, and `--uninstall`
 restores it — but only while this install still holds the type, so a choice made
-afterwards is never overwritten. `tests/shell/test_install.sh` plants a competing
-entry, takes the type over, re-runs the install and proves the original survives
-the record, then uninstalls and proves it is back.
+afterwards is never overwritten. The record is written before a single default
+changes, and a record that cannot be written stops the takeover: an undoable
+change or none. `--uninstall` keeps any entry whose handler it could not put
+back, says which one, and finishes the rest of the removal, so a later uninstall
+can retry rather than losing the way back. `tests/shell/test_install.sh` plants a
+competing entry, takes the type over, re-runs the install and proves the original
+survives the record, then uninstalls and proves it is back. It also proves a
+takeover whose record cannot be written changes nothing, and that a handler that
+cannot be restored keeps its record and is restored by the next uninstall.
 
 **One request, one completion.** The engine is one process with one completion
 callback, and every panel command runs through a guard that refuses a second one
