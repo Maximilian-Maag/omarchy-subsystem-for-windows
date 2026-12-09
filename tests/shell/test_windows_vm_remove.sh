@@ -29,9 +29,14 @@ mkdir -p "$HOME" "$OMARCHY_WINDOWS_DIR/instances/work"
 STUB_BIN="$TMPT/bin"
 mkdir -p "$STUB_BIN"
 printf '#!/bin/bash\nexit 0\n' >"$STUB_BIN/omarchy-hw-x86"
+# Removal drives Docker for real now that the rebuild path is exercised: stubbed
+# so a machine without the daemon still runs the suite. `inspect` says there is
+# no container left, `info` succeeds, and `down` succeeds.
+printf '#!/bin/bash\ncase "$1" in inspect) exit 1 ;; esac\nexit 0\n' >"$STUB_BIN/docker"
+printf '#!/bin/bash\nexit 0\n' >"$STUB_BIN/docker-compose"
 export GUM_LOG="$TMPT/gum.log"
 printf '#!/bin/bash\nprintf "called\\n" >>"%s"\nexit 1\n' "$GUM_LOG" >"$STUB_BIN/gum"
-chmod +x "$STUB_BIN/omarchy-hw-x86" "$STUB_BIN/gum"
+chmod +x "$STUB_BIN/omarchy-hw-x86" "$STUB_BIN/gum" "$STUB_BIN/docker" "$STUB_BIN/docker-compose"
 PATH="$STUB_BIN:$PATH"
 
 ENGINE="$ROOT/bin/omarchy-subsystem-for-windows"
