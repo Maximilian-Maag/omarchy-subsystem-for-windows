@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "maximilian-maag.subsystem-for-windows",
   "name": "Subsystem for Windows",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": "Maximilian-Maag",
   "license": "MIT",
   "description": "Runs Windows as a KVM guest inside a privileged Docker container on the Omarchy desktop: one VM per named instance, each with its own disk, ports, network and settings, plus a bar widget that shows what is running and launches, stops or removes an instance. Creates and configures instances, launches them over RDP, and keeps the compose file root-owned so a privileged bring-up never consumes a file a user process could rewrite.",
