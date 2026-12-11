@@ -41,9 +41,14 @@ ShellRoot {
     // What a real Enter emits: PanelKeyCatcher sends return and then activate
     // for the same press (so that Enter in the list reaches the row). Emitting
     // only one of them would hide a press that acts twice.
+    //
+    // activateRequested carries the modifiers the shell's PanelKeyCatcher declares
+    // (Ui/PanelKeyCatcher.qml: `signal activateRequested(int modifiers)`); emitting
+    // it with no argument is a QML error that kills the harness, not a failed check.
+    // 0 is "no modifier" — the same value a bare Enter sends.
     function pressEnter(thePanel) {
       thePanel.keys.returnRequested()
-      thePanel.keys.activateRequested()
+      thePanel.keys.activateRequested(0)
     }
 
     function joined(rows) {
@@ -207,7 +212,7 @@ ShellRoot {
       check("the first field is under the cursor", panel.currentField.key, "ram")
       check("values are shown with their unit", panel.fieldText(panel.currentField), "8G")
 
-      panel.keys.activateRequested()
+      panel.keys.activateRequested(0)
       check("Space steps the value", panel.draft.ram, 10)
       check("only the change is sent", JSON.stringify(panel.configArgs()),
             '["config","work","ram=10G"]')

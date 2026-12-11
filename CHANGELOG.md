@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The panel's offscreen suite runs again.** The shell's `PanelKeyCatcher` now declares
+  `activateRequested(int modifiers)`, and the harness emitted it with no argument — a QML error that
+  aborts quickshell instead of failing a check, so `make test` was red on `master` and the ~100
+  checks behind the first Enter (delete confirmation, save, create, the picker) never ran (#36).
+  Both emissions pass `0`, the value a bare Enter sends.
 ## [0.3.1] - 2026-12-09
 
 ### Added
