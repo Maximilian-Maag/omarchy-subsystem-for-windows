@@ -171,17 +171,26 @@ restore_mime_defaults() {
 uninstall() {
   # Handlers this script took over go back before its entry does: the query for
   # the current default has to run while the entry is still installed.
-  # A handler that could not be put back keeps its record; that must not stop
-  # the rest of the removal.
-  restore_mime_defaults || true
+  local restore_failed=0
+  restore_mime_defaults || restore_failed=1
   # The desktop entry and keybinding first: they point at the commands this
   # script installed, so they must not outlive them.
   local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   local desktop="$apps/$DESKTOP_NAME"
   if [[ -f $desktop ]] && desktop_entry_is_ours "$desktop"; then
-    rm -f -- "$desktop" && echo "  Removed $desktop."
-    unassociate_mime
-    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" 2>/dev/null || true
+    # A record that could not be put back is the only route to the handler the
+    # takeover replaced. Removing the entry and its association now would drop
+    # the type to some fallback, and the retry cannot tell that fallback from a
+    # handler the user chose afterwards — it would discard the record and lose
+    # the handler for good. So the entry stays until the restore succeeds.
+    if (( restore_failed )); then
+      echo "  Keeping $desktop so the failed handler restore can be retried." >&2
+      echo "  Re-run ./install.sh --uninstall once the default can be set again." >&2
+    else
+      rm -f -- "$desktop" && echo "  Removed $desktop."
+      unassociate_mime
+      command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" 2>/dev/null || true
+    fi
   fi
   local keys="$HOME/.config/hypr/$KEYS_FILE"
   if [[ -f $keys ]] && grep -qF "omarchy: $PLUGIN_ID" -- "$keys" 2>/dev/null; then

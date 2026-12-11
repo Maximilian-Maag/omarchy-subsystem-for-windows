@@ -9,6 +9,12 @@
   aborts quickshell instead of failing a check, so `make test` was red on `master` and the ~100
   checks behind the first Enter (delete confirmation, save, create, the picker) never ran (#36).
   Both emissions pass `0`, the value a bare Enter sends.
+- **A failed handler restore no longer loses the handler on the next uninstall.** `--uninstall`
+  removed the desktop entry and its association even when `restore_mime_defaults` could not put the
+  replaced handler back; the type then fell to a system fallback, and the retry read that fallback
+  as a handler the user had chosen afterwards, skipped every line and deleted the record — the only
+  route back (#38, carried over from the marketplace review). The entry and its association now stay
+  while a restore is outstanding, and the retry puts the real handler back without a reinstall.
 ## [0.3.1] - 2026-12-09
 
 ### Added
