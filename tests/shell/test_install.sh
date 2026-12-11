@@ -143,18 +143,23 @@ grep -qF "application/x-ms-dos-executable=wine.desktop" "$STATE_DIR/exe-associat
   fail "uninstall threw away a record it could not restore"
 grep -q "Could not restore application/x-ms-dos-executable" "$work/uninstall-deaf.log" ||
   fail "uninstall did not name the handler it could not restore"
-[[ ! -e $DESKTOP ]] || fail "the failed restore stopped the removal"
-pass "a handler that cannot be restored keeps its record, and the removal still ends"
+# The entry and its association stay: removing them drops the type to a
+# fallback handler, and the retry could not tell that fallback from a handler
+# the user chose afterwards — it would discard the record and lose the handler.
+[[ -e $DESKTOP ]] || fail "the failed restore removed the entry the retry needs"
+grep -q "Keeping $DESKTOP" "$work/uninstall-deaf.log" ||
+  fail "uninstall did not say why it kept the entry"
+pass "a handler that cannot be restored keeps its record and the entry, and the removal still ends"
 
-# The retry, once the tool works again.
-bash "$ROOT/install.sh" --associate-exe >"$work/associate4.log" 2>&1 ||
-  fail "the takeover after a kept record failed" "$(cat "$work/associate4.log")"
+# The retry, once the tool works again: no reinstall, no second takeover — the
+# entry the failed run kept is what lets the retry put the handler back.
 bash "$ROOT/install.sh" --uninstall >"$work/uninstall-retry.log" 2>&1 ||
   fail "the retrying uninstall failed" "$(cat "$work/uninstall-retry.log")"
 grep -qF "application/x-ms-dos-executable=wine.desktop" "$XDG_CONFIG_HOME/mimeapps.list" ||
   fail "the retrying uninstall did not restore the handler"
 [[ ! -e $STATE_DIR/exe-associations ]] ||
   fail "the retrying uninstall left the record behind"
+[[ ! -e $DESKTOP ]] || fail "the retrying uninstall left the entry behind"
 pass "a kept record is used by the next uninstall and then cleared"
 
 # An entry written by an earlier release carries the marker with a colon. It is
