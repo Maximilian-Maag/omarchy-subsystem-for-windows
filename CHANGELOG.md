@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-16
+
 ### Fixed
 
 - **The bar label fits a vertical bar.** Omarchy 4.5 / 4.6 can put the bar on a left or
