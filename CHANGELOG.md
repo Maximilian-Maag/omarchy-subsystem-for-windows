@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The app connection no longer kills a process the guest names.** The client's pid was
+  written into the redirected drive (`/drive:osw`), which is the same directory the guest
+  mounts and may write, and every path that stopped a connection signalled that pid without
+  checking what it was: a stale record, or one the guest had rewritten, could take an
+  unrelated process down with the user's own privileges (the marketplace reported it as a
+  medium finding). The record now lives host-side, beside `hub/` (`hub-<instance>.pid`),
+  carries the client's start time from `/proc/<pid>/stat`, and nothing is signalled until the
+  command line says `xfreerdp3` and the start time matches — a pid inherited after a reboot
+  is recognisably not ours. Only the payloads, the queue and the heartbeat the guest must
+  write stay in the drive. `tests/shell/test_app_pid_record.sh` plants a pid in the share, a
+  record with a foreign start time, a non-numeric record and a live record of our own, and
+  requires exactly one of them to be signalled.
+
 ## [0.3.3] - 2026-12-16
 
 ### Fixed

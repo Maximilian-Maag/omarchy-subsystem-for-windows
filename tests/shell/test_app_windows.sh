@@ -191,7 +191,7 @@ pass "launch refuses to take the session from open app windows"
 # ── one session, and the desktop has it ──────────────────────────────────────
 # A desktop client of ours holds the only interactive session, so a published
 # program cannot be started until it closes.
-rm -f "$hub/hub.heartbeat" "$hub/hub.pid"
+rm -f "$hub/hub.heartbeat" "$test_tmp/home/.config/windows/hub-test.pid"
 cli app add notepad --exe 'C:\Windows\System32\notepad.exe' --instance test >/dev/null ||
   fail "a second program can be added"
 RDP_HOLD=20 "$fake_bin/xfreerdp3" /args-from:file:/nonexistent >/dev/null 2>&1 &
@@ -208,7 +208,7 @@ kill "$desktop" 2>/dev/null || true
 rm -f "$test_tmp/home/.config/windows/desktop-test.pid"
 
 # ── the probe says what the guest is missing ─────────────────────────────────
-rm -f "$hub/hub.heartbeat" "$hub/hub.pid"
+rm -f "$hub/hub.heartbeat" "$test_tmp/home/.config/windows/hub-test.pid"
 engine_fn app_doctor >"$test_tmp/doctor.txt" 2>&1 || true
 grep -q 'RemoteApp is not working' "$test_tmp/doctor.txt" ||
   fail "doctor reports a guest that never answered" "$(cat "$test_tmp/doctor.txt")"
