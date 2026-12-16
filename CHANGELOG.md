@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-16
+
 ### Fixed
 
 - **The bar label no longer loses its theme colour on Qt 6.12.** Qt 6.12 (Omarchy 4.5 /
