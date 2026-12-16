@@ -306,10 +306,19 @@ actually started anything. Programs started that way belong to the same session,
 so their windows arrive over the connection that is already open.
 
 Liveness is two-sided: the guest rewrites `hub.heartbeat` every cycle and the host
-reads its mtime, while the host owns `hub.pid` and checks that the pid is an
-`xfreerdp3` of ours. Neither side trusts a clock of the other. The loop exits on a
-`quit` record or when its drive disappears, which is what a dropped connection
-leaves behind, and a stale `hub.alive` pid from a previous boot never resolves.
+reads its mtime, while the host owns the client's pid and checks that the pid is an
+`xfreerdp3` of ours whose start time matches the one recorded beside the pid.
+Neither side trusts a clock of the other. The loop exits on a `quit` record or when
+its drive disappears, which is what a dropped connection leaves behind, and a stale
+`hub.alive` pid from a previous boot never resolves.
+
+The pid record lives beside `hub/`, not inside it: `hub/` is the redirected drive
+the guest mounts, so a file there is guest input, and a pid read back out of guest
+input would be a pid this side signals. Only what the guest must read or write —
+the two payloads, the queue and the heartbeat — belongs in the drive. Nothing
+signals a pid without first asking whether it is still ours: the command line says
+`xfreerdp3`, and the start time from `/proc/<pid>/stat` says it is not a process
+that inherited a recycled pid.
 
 The desktop session is tracked the same way, in `desktop-<instance>.pid`, so the
 hub can refuse while the desktop window is open: a Windows client edition has one

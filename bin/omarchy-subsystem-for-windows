@@ -2535,6 +2535,26 @@ apps_manifest_dir() { printf '%s\n' "$HOME/.config/windows/apps/$INSTANCE"; }
 # the heartbeat the guest rewrites twice a second, and the client's pid.
 hub_dir() { printf '%s\n' "$HOME/.config/windows/hub/$INSTANCE"; }
 
+# The client's pid does not live in hub_dir(). That directory is the redirected drive
+# (`/drive:osw`), which the guest may write, and a pid read back out of it would be
+# guest-controlled input that this side signals: a stale record or a tampered one names
+# whatever process it likes. Only what the guest must read or write — the payloads, the
+# queue, the heartbeat — belongs in the share. The pid sits beside it, host-side.
+hub_pid_file() {
+  if [[ $INSTANCE == default ]]; then
+    printf '%s\n' "$HOME/.config/windows/hub.pid"
+  else
+    printf '%s\n' "$HOME/.config/windows/hub-$INSTANCE.pid"
+  fi
+}
+
+# The field of /proc/<pid>/stat that counts clock ticks since boot at process start,
+# which is what tells a client of ours from a process that inherited a recycled pid.
+proc_starttime() {
+  local pid=$1
+  sed 's/.*) //' -- "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f20
+}
+
 valid_app_slug() { [[ $1 =~ ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$ ]]; }
 
 # A program the guest can start: a full Windows path, or a RemoteApp alias of the
@@ -2578,7 +2598,21 @@ read_app_manifest() {
 # The heartbeat is rewritten by the guest loop; a stale one means the guest side
 # is gone even when the client process is still alive, and a missing pid means
 # the client is gone even when a leftover heartbeat says otherwise.
-hub_pid() { cat "$(hub_dir)/hub.pid" 2>/dev/null; }
+hub_pid() {
+  local pid start
+  read -r pid start <"$(hub_pid_file)" 2>/dev/null || return 1
+  [[ $pid =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$pid"
+}
+
+# The start time the record was written with, when the writer recorded one. A record
+# without one (the desktop file) falls back to the command-line check alone.
+hub_pid_start() {
+  local pid start
+  read -r pid start <"$(hub_pid_file)" 2>/dev/null || return 1
+  [[ $start =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$start"
+}
 
 # The desktop session's client, so the hub can tell whether the one session a
 # Windows client edition has is already taken.
@@ -2599,10 +2633,15 @@ desktop_alive() {
 # Is this pid a client of ours? A pid that has been reused by something else is
 # not, and killing it would kill an innocent process.
 hub_owns_pid() {
-  local pid=$1
-  [[ -n $pid ]] || return 1
+  local pid=$1 start
+  [[ -n $pid && $pid =~ ^[0-9]+$ ]] || return 1
   kill -0 "$pid" 2>/dev/null || return 1
-  tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q 'xfreerdp3'
+  tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q 'xfreerdp3' || return 1
+  # The recorded start time, where the writer recorded one, has to be this process's:
+  # a pid alone survives the client's exit, and a record written before a reboot can
+  # point at a process that merely looks like it.
+  start=$(hub_pid_start) || return 0
+  [[ $(proc_starttime "$pid") == "$start" ]]
 }
 
 # The client is up, whatever the guest is doing.
@@ -2777,9 +2816,15 @@ hub_kill_stragglers() {
   dir=$(hub_dir)
   [[ -n $dir ]] || return 0
   pkill -f "xfreerdp3 /args-from:file:$dir/" 2>/dev/null || true
+  # The record names a pid, not proof that the pid is ours: verify before signalling
+  # it, so a stale record left behind by a killed run — or a pid the kernel handed to
+  # something else since — costs nothing.
   pid=$(hub_pid)
-  [[ -n $pid ]] && kill "$pid" 2>/dev/null || true
-  rm -f -- "$dir/hub.pid" 2>/dev/null || true
+  [[ -n $pid ]] && hub_owns_pid "$pid" && kill "$pid" 2>/dev/null
+  # The host-side record, and any record an earlier release left inside the share: the
+  # file is not read again, so it is only clutter the guest could keep writing.
+  rm -f -- "$(hub_pid_file)" "$dir/hub.pid" 2>/dev/null || true
+  return 0
 }
 
 hub_start() {
@@ -2793,8 +2838,7 @@ hub_start() {
       hub_alive && return 0
       sleep 0.25
     done
-    kill "$(hub_pid)" 2>/dev/null || true
-    rm -f -- "$(hub_dir)/hub.pid" 2>/dev/null || true
+    hub_kill_stragglers
   fi
   hub_kill_stragglers
   if desktop_alive; then
@@ -2856,14 +2900,21 @@ hub_start() {
   }
   chmod 0600 "$args_file"
   printf '%s\n' "${RDP_ARGS[@]}" >"$args_file"
-  pid_file="$dir/hub.pid"
+  pid_file=$(hub_pid_file)
 
   # Detached, like launch: the command returns while the connection holds the
-  # session open, and the client's own exit removes what it wrote.
+  # session open, and the client's own exit removes what it wrote. The record carries
+  # the client's start time beside its pid, so a later run can tell its own client
+  # from a process that inherited the pid.
   setsid bash -c '
     xfreerdp3 "/args-from:file:$1" >/dev/null 2>&1 &
     child=$!
-    echo "$child" >"$2"
+    for i in 1 2 3 4 5; do
+      start=$(sed "s/.*) //" "/proc/$child/stat" 2>/dev/null | cut -d" " -f20)
+      [ -n "$start" ] && break
+      sleep 0.05
+    done
+    printf "%s %s\n" "$child" "$start" >"$2"
     wait "$child"
     rc=$?
     rm -f -- "$1" "$2"
@@ -2878,7 +2929,7 @@ hub_start() {
   done
   rm -f -- "$args_file" 2>/dev/null || true
   pid=$(hub_pid)
-  if [[ -z $pid ]] || ! kill -0 "$pid" 2>/dev/null; then
+  if [[ -z $pid ]] || ! hub_client_alive; then
     echo "$PROG: the app connection did not open. The VM is still running." >&2
     echo "   Open it once with: $PROG launch${INSTANCE:+ $INSTANCE}" >&2
     echo "   and check that Windows allows RemoteApp: $PROG app doctor${INSTANCE:+ --instance $INSTANCE}" >&2
@@ -2967,9 +3018,15 @@ app_stop() {
     hub_alive || break
     sleep 0.2
   done
-  pid=$(cat "$dir/hub.pid" 2>/dev/null || true)
-  [[ -n $pid ]] && { kill "$pid" 2>/dev/null; kill -- "-$pid" 2>/dev/null; }
-  rm -f -- "$dir/hub.pid" "$dir/hub.heartbeat" "$dir/hub.alive" "$queue"/*.launch 2>/dev/null || true
+  pid=$(hub_pid)
+  # The loop has exited, so the client should follow it. Signal it only while the
+  # record still describes our own client: a stale record must not take an unrelated
+  # process with it.
+  if [[ -n $pid ]] && hub_owns_pid "$pid"; then
+    kill "$pid" 2>/dev/null
+    kill -- "-$pid" 2>/dev/null
+  fi
+  rm -f -- "$(hub_pid_file)" "$dir/hub.heartbeat" "$dir/hub.alive" "$queue"/*.launch 2>/dev/null || true
   echo "Closed the Windows app connection. The programs keep running in Windows."
 }
 
