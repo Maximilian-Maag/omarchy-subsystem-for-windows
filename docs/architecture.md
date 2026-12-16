@@ -123,6 +123,14 @@ in the panel that ships — as icon tooltips now, since the controls themselves 
 glyphs. A number is reachable both ways too: `-` and `+` step it
 for the pointer, `h`/`l`, Space and digits for the keyboard.
 
+**A palette lookup goes through the alias, never the bare singleton name.** Qt 6.12
+(Omarchy 4.5 / 4.6+) ships a `QtQuick.Color` value type, and a bare `Color.foreground`
+imported from `qs.Commons` then resolves against that type instead of the theme: the
+bar label loses its colour and the shell reports `qt612-unqualified-color`. The panel
+therefore imports `qs.Commons as Commons` and asks for `Commons.Color.*`, and
+`tests/shell/test_bar_widget.sh` refuses any bare palette key in the shipped QML, so
+the regression cannot come back through a copy-pasted line.
+
 **A row offers only the actions its state allows.** A stopped machine gets a play
 triangle; a running one gets stop and restart. Start is the engine's `launch`,
 because that is what starting a machine means here — it boots and connects over

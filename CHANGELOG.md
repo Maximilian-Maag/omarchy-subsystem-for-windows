@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- **The bar label no longer loses its theme colour on Qt 6.12.** Qt 6.12 (Omarchy 4.5 /
+  4.6+) adds its own `QtQuick.Color` value type, which shadows the bare `Color` singleton
+  imported from `qs.Commons`: `Color.foreground` and `Color.urgent` in the panel's two
+  fallback bindings then resolved against the wrong type, and the marketplace reported the
+  plugin as `qt612-unqualified-color` (compatibility `needs-fixes`). Both lookups now go
+  through `import qs.Commons as Commons` and `Commons.Color.*`, and
+  `tests/shell/test_bar_widget.sh` fails on any bare palette key in the shipped QML.
+
 - **The panel's offscreen suite runs again.** The shell's `PanelKeyCatcher` now declares
   `activateRequested(int modifiers)`, and the harness emitted it with no argument — a QML error that
   aborts quickshell instead of failing a check, so `make test` was red on `master` and the ~100
