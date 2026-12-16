@@ -35,6 +35,10 @@ Panel {
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  // Omarchy 4.5 / 4.6 can put the bar on a left or right edge, where a slot is one
+  // icon wide instead of one line high. `qs.Ui`'s Panel is a popup base and does not
+  // lift this off the host the way `BarWidget` does, so the panel asks its bar.
+  readonly property bool vertical: bar ? bar.vertical : false
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -88,6 +92,16 @@ Panel {
   readonly property string iconRestart: String.fromCodePoint(0xF0709)  // md-restart
   readonly property string iconConnect: String.fromCodePoint(0xF08B9)  // md-remote-desktop
   readonly property string iconWindows: String.fromCodePoint(0xF05B3)  // md-microsoft-windows
+
+  // What the bar label says: the Windows mark, and the count of instances running.
+  // A horizontal bar has room for both on one line; a vertical slot is one icon
+  // wide, so the count goes underneath the mark instead of overflowing the bar.
+  // `isVertical` is a parameter rather than `root.vertical` so the offscreen suite
+  // can check both layouts without a compositor that owns a bar.
+  function barLabel(running, isVertical) {
+    if (running <= 0) return iconWindows
+    return isVertical ? iconWindows + "\n" + running : iconWindows + " " + running
+  }
 
   property string nameBuffer: ""
   property string numberBuffer: ""
@@ -690,7 +704,7 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: vm.running > 0 ? root.iconWindows + " " + vm.running : root.iconWindows
+    text: root.barLabel(vm.running, root.vertical)
     fontSize: Style.font.body
     foreground: vm.running > 0 ? root.barForeground : Qt.darker(root.barForeground, 1.6)
     tooltipText: vm.running > 0

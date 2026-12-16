@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The bar label fits a vertical bar.** Omarchy 4.5 / 4.6 can put the bar on a left or
+  right edge, where each widget gets one icon's width instead of one line's height; the
+  count of running instances sat beside the mark on one line and overflowed that slot (the
+  marketplace reported the plugin as `bar-widget-no-vertical-support`). The panel now reads
+  `bar.vertical` and `barLabel()` stacks the count under the mark there — one line on a
+  horizontal bar, two on a vertical one. `tests/qml/shell.qml` checks both layouts at 0 and
+  2 running instances, and `tests/shell/test_bar_widget.sh` holds the wiring: the panel asks
+  its bar, and the label is built from the count and that answer.
+
 ## [0.3.2] - 2026-12-16
 
 ### Fixed

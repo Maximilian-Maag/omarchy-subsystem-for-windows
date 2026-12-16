@@ -123,6 +123,16 @@ in the panel that ships — as icon tooltips now, since the controls themselves 
 glyphs. A number is reachable both ways too: `-` and `+` step it
 for the pointer, `h`/`l`, Space and digits for the keyboard.
 
+**The label is laid out for the bar it sits in, not for the one on the bottom edge.** Omarchy
+4.5 / 4.6 can put the bar on a left or right edge, where a widget slot is one icon wide and as
+tall as the label it holds. A count beside the mark then overflows the bar (the marketplace calls
+that `bar-widget-no-vertical-support`), so the panel asks `bar.vertical` and `barLabel()` stacks
+the count underneath the mark there. `qs.Ui`'s `Panel` is a popup base and does not lift `vertical`
+off the host the way `BarWidget` does, which is why the panel derives it itself. The orientation is
+a parameter of `barLabel()` rather than a property it reads, so `tests/qml/shell.qml` checks both
+layouts with no bar to own one, and `tests/shell/test_bar_widget.sh` keeps the wiring honest: the
+label is built from the count and that answer.
+
 **A palette lookup goes through the alias, never the bare singleton name.** Qt 6.12
 (Omarchy 4.5 / 4.6+) ships a `QtQuick.Color` value type, and a bare `Color.foreground`
 imported from `qs.Commons` then resolves against that type instead of the theme: the

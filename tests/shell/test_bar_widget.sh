@@ -86,15 +86,20 @@ for control in Edit Delete "New machine" Start Stop Restart; do
 done
 pass "the row and panel controls are icons that keep their words as tooltips"
 
-# The bar carries the Windows mark with the number running beside it, and the
-# count is a number so the label still says something a screen can be asked for.
+# The bar carries the Windows mark, and the count of instances running is a number
+# so the label still says something a screen can be asked for. The layout of that
+# count — beside the mark on a horizontal bar, underneath it on a vertical one —
+# is decided by `barLabel()`, which the offscreen harness checks both ways; here
+# the wiring is what has to hold: the panel asks its bar which way the bar runs.
 grep -qF 'iconWindows: String.fromCodePoint(0xF05B3)' "$PANEL" ||
   fail "the bar label has no Windows mark"
-grep -qF 'text: vm.running > 0 ? root.iconWindows + " " + vm.running : root.iconWindows' "$PANEL" ||
-  fail "the bar label does not carry the running count"
+grep -qF 'readonly property bool vertical: bar ? bar.vertical : false' "$PANEL" ||
+  fail "the panel never asks its bar whether it is vertical"
+grep -qF 'text: root.barLabel(vm.running, root.vertical)' "$PANEL" ||
+  fail "the bar label is not built from the count and the bar's orientation"
 grep -qF 'instance(s) running' "$PANEL" ||
   fail "the mark has no words to fall back on"
-pass "the bar label is the Windows mark and a count"
+pass "the bar label is the Windows mark and a count, laid out for the bar it sits in"
 
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin validate "$ROOT" >/dev/null 2>&1 || fail "omarchy plugin validate accepts the manifest"
