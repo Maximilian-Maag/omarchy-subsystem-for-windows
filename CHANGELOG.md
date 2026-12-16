@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-16
+
 ### Fixed
 
 - **The app connection no longer kills a process the guest names.** The client's pid was
