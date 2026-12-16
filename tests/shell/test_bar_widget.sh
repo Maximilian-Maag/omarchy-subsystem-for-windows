@@ -47,6 +47,18 @@ grep -qF "moduleName: \"$id\"" "$PANEL" || fail "Panel.qml uses the manifest id 
 grep -qF "ipcTarget: \"$id\"" "$PANEL" || fail "Panel.qml uses the manifest id as ipcTarget"
 pass "the widget and the manifest agree on the id"
 
+# Qt 6.12 (Omarchy 4.5 / 4.6+) adds its own QtQuick.Color value type, which shadows
+# a bare `Color` palette lookup imported from qs.Commons: `Color.foreground` then
+# resolves against the wrong type and the label loses its theme colour. The
+# marketplace reports that as qt612-unqualified-color, so qualify every lookup
+# through the alias rather than pinning the QtQuick import.
+grep -qF "import qs.Commons as Commons" "$PANEL" ||
+  fail "Panel.qml aliases qs.Commons as Commons"
+unqualified=$(grep -nE '(^|[^.A-Za-z0-9_$])Color\.(background|foreground|accent|selection|muted|urgent|bar|popups|menu|osd|lock|border|surface|text|bg|fg)([^A-Za-z0-9_]|$)' "$PANEL" || true)
+[[ -z $unqualified ]] ||
+  fail "the panel's palette lookups are qualified for Qt 6.12" "$unqualified"
+pass "the panel's palette lookups are qualified for Qt 6.12"
+
 # One source of truth for state.
 grep -qF "instances --json" "$SERVICE" || fail "Service.qml reads instances --json"
 # The name a person types: the long form is installed beside it and stays in
