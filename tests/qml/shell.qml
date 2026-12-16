@@ -337,6 +337,16 @@ ShellRoot {
       check("and the dialog stays open", panel.mode, "create")
       panel.closeDialog()
 
+      // The bar label, both ways. A vertical bar gives each widget one icon's
+      // width, so a count beside the mark would overflow the bar; it goes
+      // underneath. `barLabel` takes the orientation as an argument because the
+      // harness has no bar to own one.
+      var mark = barPanel.iconWindows
+      check("no instance running leaves just the mark", barPanel.barLabel(0, false), mark)
+      check("a horizontal bar puts the count beside the mark", barPanel.barLabel(2, false), mark + " 2")
+      check("a vertical bar stacks the count under the mark", barPanel.barLabel(2, true), mark + "\n2")
+      check("a vertical bar with nothing running is still the mark", barPanel.barLabel(0, true), mark)
+
       console.log(failures === 0 ? "ALL OK" : failures + " FAILED")
       Qt.exit(failures === 0 ? 0 : 1)
     }

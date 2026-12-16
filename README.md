@@ -66,7 +66,9 @@ disk and credentials are never touched by that.
 ## Bar widget
 
 With the plugin enabled, the bar carries the Windows mark and, while something
-is up, how many instances are running; clicking it opens the panel. Every
+is up, how many instances are running; clicking it opens the panel. On a bar on
+the left or right edge the count sits under the mark instead of beside it, since
+a vertical slot is only one icon wide. Every
 machine in the list carries a pencil and a bin (the words `Edit` and `Delete`
 are their tooltips), plus a play triangle while it is stopped, or a monitor, a
 stop square and a restart arrow while it is running; the panel has a `+` for a
