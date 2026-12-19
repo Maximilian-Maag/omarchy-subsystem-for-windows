@@ -76,13 +76,18 @@ new machine. The monitor is the pointer's way of doing what Enter does to a
 running machine: open a session. The same things work from the keyboard:
 
 ```
-Enter / l   start the selected instance and connect over RDP
-s           stop it
-t           restart it (stop, then start and connect again)
-e           edit its settings
-Delete / r  remove it and its disk (asks for its name)
-n           start a new machine
+Enter / Space  start the selected instance and connect over RDP
+s              stop it
+t              restart it (stop, then start and connect again)
+e              edit its settings
+Delete / r     remove it and its disk (asks for its name)
+n / +          start a new machine
+1–9            pick a machine by the number beside it
 ```
+
+The state dot became a monitor for a running machine and a pause mark for a
+stopped one, and each row carries its number in front so the digit shortcut is
+visible.
 
 `SUPER + ALT + W` opens the panel from anywhere; `./install.sh` writes that
 binding into `~/.config/hypr/osw-bindings.lua` and includes it from
@@ -92,15 +97,19 @@ The pencil and the `+` open the same settings dialog. It offers only what takes
 effect on a machine: RAM, cores, internet, GPU and sound for an existing
 instance, plus the name, Windows version and disk size for a new one. Disk size
 and version are read when the disk is created, so they are not offered for a
-machine that already has one. The dialog's two buttons are a check (save or
-create) and an ✕ (cancel); their words are the tooltips. In the dialog:
+machine that already has one. Each row has its own icon (a tag for the name, a
+memory chip for RAM, a CPU for cores, a disk, a globe, a graphics card and a
+speaker), the stepper buttons are a minus and a plus, and a switch shows a
+check or a cross beside its value. The dialog's two buttons are a check (save
+or create) and an ✕ (cancel); their words are the tooltips. In the dialog:
 
 ```
-j / k       field
-Space       change the value (a switch flips, a number steps, a version cycles)
-0-9         type a number
-Enter       save (update through `config`) or create (through `create`)
-Esc         cancel
+j / k         field
+Space         change the value (a switch flips, a number steps, a version cycles)
+h / l, - / +  step the value by one
+0-9           type a number
+Enter         save (update through `config`) or create (through `create`)
+Esc           cancel
 ```
 
 The name is an ordinary text field with the cursor in it: it takes every letter,
@@ -158,6 +167,7 @@ on a Windows machine instead, and the machines to choose from:
 ```
 Enter / click  run it on the selected machine
 j / k          choose the machine
+1–9            pick a machine by its number
 Esc            cancel
 ```
 

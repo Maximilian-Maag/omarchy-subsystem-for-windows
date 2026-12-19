@@ -85,6 +85,7 @@ Panel {
   readonly property string iconEdit: String.fromCodePoint(0xF03EB)      // md-pencil
   readonly property string iconRemove: String.fromCodePoint(0xF0A79)   // md-trash-can
   readonly property string iconAdd: String.fromCodePoint(0xF0415)      // md-plus
+  readonly property string iconMinus: String.fromCodePoint(0xF0374)    // md-minus
   readonly property string iconSave: String.fromCodePoint(0xF012C)     // md-check
   readonly property string iconCancel: String.fromCodePoint(0xF0156)   // md-close
   readonly property string iconStart: String.fromCodePoint(0xF040A)    // md-play
@@ -92,6 +93,15 @@ Panel {
   readonly property string iconRestart: String.fromCodePoint(0xF0709)  // md-restart
   readonly property string iconConnect: String.fromCodePoint(0xF08B9)  // md-remote-desktop
   readonly property string iconWindows: String.fromCodePoint(0xF05B3)  // md-microsoft-windows
+  readonly property string iconRunning: String.fromCodePoint(0xF0379)  // md-monitor
+  readonly property string iconStopped: String.fromCodePoint(0xF0408)  // md-pause
+  readonly property string iconName: String.fromCodePoint(0xF04F9)     // md-tag
+  readonly property string iconRam: String.fromCodePoint(0xF035B)      // md-memory
+  readonly property string iconCores: String.fromCodePoint(0xF0638)    // md-cpu-64-bit
+  readonly property string iconDisk: String.fromCodePoint(0xF02CA)     // md-harddisk
+  readonly property string iconNetwork: String.fromCodePoint(0xF059F)  // md-web
+  readonly property string iconGpu: String.fromCodePoint(0xF08AE)      // md-expansion-card
+  readonly property string iconSound: String.fromCodePoint(0xF057E)    // md-volume-high
 
   // What the bar label says: the Windows mark, and the count of instances running.
   // A horizontal bar has room for both on one line; a vertical slot is one icon
@@ -151,16 +161,16 @@ Panel {
   // it. `kind` decides what Space does and what the value column shows.
   readonly property var fields: {
     var f = []
-    if (mode === "create") f.push({ key: "name", label: "Name", kind: "text" })
-    f.push({ key: "ram", label: "RAM", kind: "number", min: 2, max: 64, step: 2, unit: "G" })
-    f.push({ key: "cores", label: "Cores", kind: "number", min: 1, max: 32, step: 1, unit: "" })
+    if (mode === "create") f.push({ key: "name", label: "Name", kind: "text", icon: root.iconName })
+    f.push({ key: "ram", label: "RAM", kind: "number", min: 2, max: 64, step: 2, unit: "G", icon: root.iconRam })
+    f.push({ key: "cores", label: "Cores", kind: "number", min: 1, max: 32, step: 1, unit: "", icon: root.iconCores })
     if (mode === "create") {
-      f.push({ key: "version", label: "Windows", kind: "choice", choices: root.versions })
-      f.push({ key: "disk", label: "Disk", kind: "number", min: 16, max: 1024, step: 16, unit: "G" })
+      f.push({ key: "version", label: "Windows", kind: "choice", choices: root.versions, icon: root.iconWindows })
+      f.push({ key: "disk", label: "Disk", kind: "number", min: 16, max: 1024, step: 16, unit: "G", icon: root.iconDisk })
     }
-    f.push({ key: "internet", label: "Internet", kind: "toggle" })
-    f.push({ key: "gpu", label: "GPU", kind: "toggle" })
-    f.push({ key: "audio", label: "Sound", kind: "toggle" })
+    f.push({ key: "internet", label: "Internet", kind: "toggle", icon: root.iconNetwork })
+    f.push({ key: "gpu", label: "GPU", kind: "toggle", icon: root.iconGpu })
+    f.push({ key: "audio", label: "Sound", kind: "toggle", icon: root.iconSound })
     return f
   }
 
@@ -501,6 +511,15 @@ Panel {
     pendingRemove = ""
   }
 
+  // A digit jumps straight to that row, so a machine can be picked without
+  // counting how many j presses it is away. Out-of-range digits do nothing
+  // rather than wrap onto a machine the user did not name.
+  function selectRow(index) {
+    if (index < 0 || index >= vm.instances.length) return
+    cursor = index
+    pendingRemove = ""
+  }
+
   function launchSelected() {
     if (!selected) return
     runEngine(["launch", String(selected.name)])
@@ -794,14 +813,26 @@ Panel {
         else root.moveField(direction)
       }
       onTextKey: function (t) {
-        if (root.mode !== "list") {
-          // A dialog's keys are its own: the list's letters must not act
-          // underneath it. The settings dialog types numbers; the confirmation
-          // types into its field and the exe picker has no field at all.
-          if (root.inDialog) root.typeInto(t)
+        if (root.mode === "exe") {
+          // The program's machine list has no actions of its own: a digit picks
+          // the row and Enter runs it there.
+          if (/^[1-9]$/.test(t)) root.selectRow(parseInt(t, 10) - 1)
           return
         }
-        if (t === "s" || t === "S") root.stopSelected()
+        if (root.mode !== "list") {
+          // A dialog's keys are its own: the list's letters must not act
+          // underneath it. The settings dialog types numbers after -/+ have had
+          // their turn; the confirmation types into its field.
+          if (root.inDialog) {
+            if (t === "-") root.adjust(-1)
+            else if (t === "+") root.adjust(1)
+            else root.typeInto(t)
+          }
+          return
+        }
+        if (/^[1-9]$/.test(t)) root.selectRow(parseInt(t, 10) - 1)
+        else if (t === "+") root.openCreate()
+        else if (t === "s" || t === "S") root.stopSelected()
         else if (t === "t" || t === "T") root.restartSelected()
         else if (t === "r" || t === "R" || t === "x" || t === "X") root.askRemove()
         else if (t === "e" || t === "E") root.openEdit()
@@ -913,12 +944,25 @@ Panel {
                 anchors.rightMargin: Style.space(10)
                 spacing: Style.space(8)
 
-                Rectangle {
-                  width: Style.space(6)
-                  height: width
-                  radius: width / 2
+                // The row's number is the shortcut that reaches it; the icon
+                // says whether the machine is up without reading a word.
+                Text {
+                  textFormat: Text.PlainText
+                  visible: row.index < 9
+                  text: String(row.index + 1)
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
                   Layout.alignment: Qt.AlignVCenter
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: row.running ? root.iconRunning : root.iconStopped
                   color: row.running ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                  Layout.alignment: Qt.AlignVCenter
                 }
 
                 Text {
@@ -944,6 +988,14 @@ Panel {
                 // tooltip, and the keys stay where they were. Only the states
                 // that apply are offered: play for a stopped machine, stop and
                 // restart for a running one.
+                PanelActionButton {
+                  visible: root.mode === "exe"
+                  iconText: row.running ? root.iconConnect : root.iconStart
+                  tooltipText: root.mode === "exe" ? "Run on " + row.modelData.name : ""
+                  foreground: root.foreground
+                  onClicked: root.runExe(row.index)
+                }
+
                 PanelActionButton {
                   visible: root.mode === "list" && !row.running
                   iconText: root.iconStart
@@ -1024,8 +1076,8 @@ Panel {
           visible: root.inList && vm.count > 0
           wrapMode: Text.WordWrap
           text: root.mode === "exe"
-            ? "Enter runs it on that machine · Esc cancels"
-            : "Enter starts · s stops · t restarts · e edits · r removes · n new"
+            ? "j/k or 1-9 picks · Enter runs it · Esc cancels"
+            : "Enter starts · s stops · t restarts · e edits · r removes · n/+ new · 1-9 picks"
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
@@ -1084,6 +1136,16 @@ Panel {
 
                 Text {
                   textFormat: Text.PlainText
+                  text: field.modelData.icon || ""
+                  visible: text !== ""
+                  color: field.current ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                  Layout.alignment: Qt.AlignVCenter
+                }
+
+                Text {
+                  textFormat: Text.PlainText
                   Layout.fillWidth: true
                   text: field.modelData.label
                   color: root.foreground
@@ -1129,7 +1191,9 @@ Panel {
                 // pointer as well as by Space.
                 Button {
                   visible: field.modelData.kind === "toggle"
+                  iconText: root.draft[field.modelData.key] ? root.iconSave : root.iconCancel
                   text: root.fieldText(field.modelData)
+                  tooltipText: field.modelData.label
                   fontSize: Style.font.caption
                   fontFamily: root.fontFamily
                   foreground: field.current ? root.foreground : root.dim
@@ -1146,7 +1210,8 @@ Panel {
                 // between them is what is on screen, including digits mid-entry.
                 Button {
                   visible: field.modelData.kind === "number" || field.modelData.kind === "choice"
-                  text: "-"
+                  iconText: root.iconMinus
+                  tooltipText: "Less"
                   fontSize: Style.font.caption
                   fontFamily: root.fontFamily
                   foreground: root.foreground
@@ -1169,7 +1234,8 @@ Panel {
 
                 Button {
                   visible: field.modelData.kind === "number" || field.modelData.kind === "choice"
-                  text: "+"
+                  iconText: root.iconAdd
+                  tooltipText: "More"
                   fontSize: Style.font.caption
                   fontFamily: root.fontFamily
                   foreground: root.foreground
@@ -1301,7 +1367,7 @@ Panel {
           wrapMode: Text.WordWrap
           text: root.nameEditing
             ? "Type the name · Tab for the settings · Enter creates · Esc cancels"
-            : "j/k field · Space changes · digits type · Enter saves · Esc cancels"
+            : "j/k field · Space or -/+ changes · digits type · Enter saves · Esc cancels"
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption

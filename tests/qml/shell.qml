@@ -79,6 +79,14 @@ ShellRoot {
       check("the cursor wraps", panel.selected.name, "games")
       panel.keys.tabRequested(1)
       check("Tab stays in the list without a sibling panel", panel.mode, "list")
+      panel.keys.textKey("2", 0)
+      check("2 jumps straight to the second machine", panel.selected ? panel.selected.name : "-", "work")
+      panel.keys.textKey("9", 0)
+      check("a digit past the list leaves the cursor alone", panel.selected ? panel.selected.name : "-", "work")
+      panel.keys.textKey("+", 0)
+      check("+ opens the new-machine dialog", panel.mode, "create")
+      panel.closeDialog()
+      panel.cursor = 0
       panel.keys.textKey("e", 0)
       check("e opens the edit dialog", panel.mode, "edit")
       check("on the machine under the cursor", panel.editingName, "games")
@@ -142,6 +150,10 @@ ShellRoot {
       panel.keys.textKey("s", 0)
       check("letters do not act on the picker", JSON.stringify(panel.lastCommand),
             '["--install","/tmp/Downloads/setup.exe","--instance","work"]')
+      panel.keys.textKey("2", 0)
+      check("a digit picks that machine in the picker", panel.selected ? panel.selected.name : "-", "work")
+      panel.keys.textKey("1", 0)
+      check("and another digit moves the picker back", panel.selected ? panel.selected.name : "-", "games")
       panel.runExe(0)
       check("a row starts it too", JSON.stringify(panel.lastCommand),
             '["--install","/tmp/other.exe","--instance","games"]')
@@ -226,6 +238,10 @@ ShellRoot {
             '{"version":"11","ram":8,"cores":2,"disk":64,"internet":true,"gpu":true,"audio":false}')
       check("the fields are the ones that take effect", labels(panel.fields),
             "RAM|Cores|Internet|GPU|Sound")
+      var fieldIcons = []
+      for (var fi = 0; fi < panel.fields.length; fi++)
+        fieldIcons.push(panel.fields[fi].icon ? "y" : "n")
+      check("every setting row carries an icon", fieldIcons.join(""), "yyyyy")
       check("the first field is under the cursor", panel.currentField.key, "ram")
       check("values are shown with their unit", panel.fieldText(panel.currentField), "8G")
 
@@ -235,6 +251,10 @@ ShellRoot {
             '["config","work","ram=10G"]')
       panel.adjust(-1)
       check("the pointer's minus steps back", panel.draft.ram, 8)
+      panel.keys.textKey("-", 0)
+      check("the - key steps down", panel.draft.ram, 6)
+      panel.keys.textKey("+", 0)
+      check("the + key steps up", panel.draft.ram, 8)
 
       console.log("typing a number")
       panel.typeInto("1")
