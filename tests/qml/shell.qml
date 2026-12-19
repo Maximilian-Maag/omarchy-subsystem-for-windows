@@ -150,6 +150,23 @@ ShellRoot {
       check("and forgets the file", panel.exePath, "")
       panel.service.apply(joined(fixture()))
 
+      console.log("the failure shown is the one the engine ended with")
+      var noise = " Network omarchy-windows-teams_default Creating\n " +
+                  "Network omarchy-windows-teams_default Created\n " +
+                  "Container omarchy-windows-teams Creating\n " +
+                  "Container omarchy-windows-teams Created\n " +
+                  "Container omarchy-windows-teams Starting\n " +
+                  "Container omarchy-windows-teams Started"
+      var diagnosis = "osw: 'teams' is still being prepared (downloading or installing Windows); it has no session to connect to yet.\n" +
+                      "osw: watch it at http://127.0.0.1:8008 and connect again once Windows has booted."
+      check("docker progress does not push the reason out of the excerpt",
+            panel.service.errorExcerpt(noise + "\n" + diagnosis), "…\n" + diagnosis)
+      check("a short error is left as it was",
+            panel.service.errorExcerpt("osw: no such file"), "osw: no such file")
+      var wide = new Array(251).join("x")
+      check("one overlong line keeps its end, marked as cut",
+            panel.service.errorExcerpt(wide), "…\n" + new Array(201).join("x"))
+
       console.log("delete asks for the machine's name")
       panel.cursor = 1
       var idle = JSON.stringify(panel.lastCommand)
