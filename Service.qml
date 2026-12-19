@@ -55,6 +55,28 @@ Item {
     probe.running = true
   }
 
+  // The engine's stderr is a stream, not a sentence: `up_wait` starting a stopped
+  // container first prints docker compose's "Creating / Created" progress and
+  // only then the reason it exited. Keeping the head of that stream showed the
+  // user the progress and cut the diagnosis off the end; the last lines are the
+  // ones that explain the failure. Anything longer than the dialog fits ends on
+  // a line boundary with an ellipsis above it.
+  function errorExcerpt(raw) {
+    var text = String(raw || "").trim()
+    if (text.length <= 200) return text
+    var lines = text.split("\n")
+    var out = ""
+    for (var i = lines.length - 1; i >= 0; i--) {
+      var line = lines[i].trim()
+      if (line === "") continue
+      var candidate = out === "" ? line : line + "\n" + out
+      if (candidate.length > 200) break
+      out = candidate
+    }
+    if (out === "") out = text.substring(text.length - 200)
+    return "…\n" + out
+  }
+
   function apply(raw) {
     var text = String(raw || "").trim()
     // An empty listing is a working engine with no VMs; only the probe's own
@@ -101,7 +123,7 @@ Item {
     }
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: if (String(text).trim() !== "") root.lastError = String(text).trim().substring(0, 200)
+      onStreamFinished: if (String(text).trim() !== "") root.lastError = root.errorExcerpt(text)
     }
     onExited: (code) => {
       // The listing this probe printed is applied by the collector; the queued
@@ -131,7 +153,7 @@ Item {
     }
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: if (String(text).trim() !== "") root.lastError = String(text).trim().substring(0, 200)
+      onStreamFinished: if (String(text).trim() !== "") root.lastError = root.errorExcerpt(text)
     }
     onExited: (code) => {
       if (code !== 0 && root.lastError === "")
