@@ -2379,10 +2379,15 @@ valid_installer() {
   [[ $magic == d0cf11e0 ]]
 }
 
-# Run an installer inside the guest. The guest's only remote channel is RDP, so
-# the installer is started as the session's alternate shell: FreeRDP asks the
-# server to launch that command instead of the desktop shell. The file is first
-# copied into the shared folder, which the guest already has mapped as
+# Run an installer inside the guest. The guest's only remote channel is RDP. A
+# plain desktop connection cannot start a program: the image autologons a
+# console session, and Windows ignores an alternate shell when an RDP client
+# reconnects to an existing session — the connection just shows the desktop.
+# So the installer is published the way `osw app` publishes a program, as a
+# one-shot RemoteApp (MS-RDPERP; FreeRDP's /app:): a hidden wscript launcher in
+# the shared folder waits for the installer and exits with it, so the only
+# window is the installer's own and the connection ends when it closes. The file
+# is first copied into the shared folder, which the guest already has mapped as
 # \\host.lan\Data by the image's Samba service.
 install_exe() {
   local file=$1 args=$2 keep_alive=$3 silent=$4
@@ -2396,6 +2401,10 @@ install_exe() {
   }
   valid_installer "$file" || {
     echo "$PROG: not a Windows installer (expected a PE .exe or an .msi): $file" >&2
+    return 2
+  }
+  valid_guest_args "$args" || {
+    echo "$PROG: arguments cannot contain a line break" >&2
     return 2
   }
 
@@ -2428,18 +2437,14 @@ install_exe() {
   chmod 0644 -- "$shared/$base" 2>/dev/null || true
   guest_path="\\\\host.lan\\Data\\$base"
 
-  # The command the guest runs as its alternate shell. MSI files go through
-  # msiexec; anything else is launched directly. --args is appended verbatim so
-  # vendor-specific switches (/S, /quiet, /norestart) reach the installer.
-  local cmd
-  case ${base,,} in
-  *.msi)
-    cmd="msiexec /i \"$guest_path\""
-    [[ $silent == true ]] && cmd+=" /qn"
-    ;;
-  *) cmd="\"$guest_path\"" ;;
-  esac
-  [[ -n $args ]] && cmd+=" $args"
+  # The launcher's arguments: MSI files go through msiexec, anything else runs
+  # directly. --args is appended verbatim so vendor-specific switches (/S,
+  # /quiet, /norestart) reach the installer; quotes are doubled for the VBS
+  # string literal it is embedded in.
+  local vbs_args=""
+  if [[ ${base,,} == *.msi && $silent == true ]]; then vbs_args=" /qn"; fi
+  [[ -n $args ]] && vbs_args+=" $args"
+  vbs_args=${vbs_args//\"/\"\"}
 
   # Same credential lookup as launch: the private per-user file first, then the
   # compose when it is readable (sudoless mode), reversing the writer's escaping.
@@ -2452,11 +2457,42 @@ install_exe() {
   [[ -z $WIN_USER ]] && WIN_USER="docker"
   [[ -z $WIN_PASS ]] && WIN_PASS="admin"
 
+  # The hidden launcher. wscript has no console window of its own, so the
+  # installer's window is the only one on the desktop; Run's True waits for it
+  # and the exit code becomes the launcher's, which ends the connection. The
+  # file is copied to %TEMP% and run from there: started straight from the UNC
+  # share, Windows puts its "Open File - Security Warning" prompt in front of
+  # every executable and blocks the launch until someone clicks Run.
+  local vbs_launch
+  case ${base,,} in
+  *.msi) vbs_launch="\"msiexec /i \" & Chr(34) & dst & Chr(34) & \"$vbs_args\"" ;;
+  *) vbs_launch="Chr(34) & dst & Chr(34) & \"$vbs_args\"" ;;
+  esac
+  cat >"$shared/osw-install.vbs" <<VBS
+Set shell = CreateObject("WScript.Shell")
+Set fso = CreateObject("Scripting.FileSystemObject")
+dst = shell.ExpandEnvironmentStrings("%TEMP%") & "\\$base"
+fso.CopyFile "$guest_path", dst, True
+WScript.Quit shell.Run($vbs_launch, 1, True)
+VBS
+  if [[ ! -s $shared/osw-install.vbs ]]; then
+    echo "$PROG: could not write the installer launcher into $shared" >&2
+    return 2
+  fi
+  chmod 0644 -- "$shared/osw-install.vbs" 2>/dev/null || true
+
   echo "Installing $base on Windows VM '$INSTANCE'..."
   if ! priv up_wait; then
     echo "❌ Windows has not finished booting. The VM is still running."
     echo "   Watch it at: http://127.0.0.1:$WEB_PORT"
     echo "   Then try again, or check: $PROG status"
+    return 1
+  fi
+
+  if hub_alive; then
+    # A second /app: connection takes the session from the open app windows.
+    echo "$PROG: Windows app windows are open; the installer would close them." >&2
+    echo "   Close them first: $PROG app stop${INSTANCE:+ $INSTANCE}" >&2
     return 1
   fi
 
@@ -2490,12 +2526,14 @@ install_exe() {
     "/p:$WIN_PASS"
     "/v:127.0.0.1:$RDP_PORT"
     "/cert:ignore"
-    "/shell:$cmd"
+    "/dynamic-resolution"
     "/title:Windows VM - install $base"
-    /dynamic-resolution
+    "/wm-class:osw-install-$INSTANCE"
+    "/app:program:C:\\Windows\\System32\\wscript.exe,cmd:\\\\host.lan\\Data\\osw-install.vbs"
   )
   printf '%s\n' "${RDP_ARGS[@]}" | xfreerdp3 /args-from:stdin
   local rc=$?
+  rm -f -- "$shared/osw-install.vbs" 2>/dev/null || true
 
   echo ""
   echo "Installer session ended (exit $rc)."

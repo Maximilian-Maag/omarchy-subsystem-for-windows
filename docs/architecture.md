@@ -240,9 +240,18 @@ choice reads as a choice about where, not whether.
 **The run is the engine's own `--install`.** `runExe` calls `--install <file>
 --instance <name>`, so the file is copied into that instance's shared folder and
 started inside the guest, and a machine that is down is started first; the panel
-never mounts a disk or reaches into the guest itself. `tests/qml_logic.py` asserts
-the argument list, and `tests/shell/test_open_exe.sh` covers the handler's four
-paths with stubs for `omarchy-shell`, `gum` and the engine.
+never mounts a disk or reaches into the guest itself. The installer is published
+as a one-shot RemoteApp: `wscript.exe` runs a hidden launcher from the share that
+copies the file to `%TEMP%` — run straight from the UNC path, Windows puts its
+"Open File - Security Warning" prompt in front of it and blocks the launch —
+waits for the installer and exits with it, so the installer's window is the only
+one that opens. An RDP alternate shell cannot do that here — the image autologons
+a console session, and Windows ignores the alternate shell when a client
+reconnects to an existing session, so the connection shows the desktop instead.
+`tests/qml_logic.py` asserts the argument list, and `tests/shell/test_open_exe.sh`
+covers the handler's four paths with stubs for `omarchy-shell`, `gum` and the
+engine; `tests/shell/test_windows_vm_accel.sh` holds the RemoteApp arguments and
+the generated launcher, and forbids a return to `/shell:`.
 
 ## Settings and the compose
 
