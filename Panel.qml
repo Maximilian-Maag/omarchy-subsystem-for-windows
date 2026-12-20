@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
@@ -617,6 +618,57 @@ Panel {
     startRow(cursor)
   }
 
+  // The output this copy of the widget is drawn on. Empty offscreen or before
+  // its bar window exists.
+  readonly property string barScreenName: {
+    var window = root.QsWindow ? root.QsWindow.window : null
+    var screen = window ? window.screen : null
+    return screen ? String(screen.name || "") : ""
+  }
+
+  // The bar builds one copy of this widget per monitor, and the shell's IPC
+  // reaches only the first copy that claimed the target (ShellIpc /
+  // IpcRegistry) — not the output the user is on. This picks the copy drawn on
+  // `screenName` that has `method`, so a request can be handed to it. Pure on
+  // purpose: the harness checks it with stand-in copies.
+  function barCopyOnScreen(widgets, screenName, method) {
+    var name = String(screenName || "")
+    var fn = String(method || "openExeHere")
+    if (name === "" || !widgets) return null
+    for (var i = 0; i < widgets.length; i++) {
+      var copy = widgets[i]
+      if (copy && typeof copy[fn] === "function" && String(copy.barScreenName) === name)
+        return copy
+    }
+    return null
+  }
+
+  // The copy on Hyprland's focused output, where the file manager window that
+  // launched a .exe sits. Null when there is no bar, no focused monitor or no
+  // matching copy; the caller then keeps the request on this copy.
+  function focusedBarCopy(method) {
+    if (!root.bar || typeof root.bar.moduleWidgets !== "function") return null
+    var focused = Hyprland.focusedMonitor ? String(Hyprland.focusedMonitor.name || "") : ""
+    return root.barCopyOnScreen(root.bar.moduleWidgets(root.moduleName), focused, method)
+  }
+
+  // The copy whose panel is open, preferring the focused monitor's. A panel
+  // opened by an openExe that moved to another monitor's copy is not the
+  // receiving one, so close has to find it rather than ask this copy.
+  function openBarCopy() {
+    if (!root.bar || typeof root.bar.moduleWidgets !== "function") return null
+    var widgets = root.bar.moduleWidgets(root.moduleName)
+    var focused = Hyprland.focusedMonitor ? String(Hyprland.focusedMonitor.name || "") : ""
+    var fallback = null
+    for (var i = 0; i < widgets.length; i++) {
+      var copy = widgets[i]
+      if (!copy || typeof copy.closeHere !== "function" || copy.opened !== true) continue
+      if (String(copy.barScreenName) === focused) return copy
+      if (!fallback) fallback = copy
+    }
+    return fallback
+  }
+
   // ── a Windows program handed over by a double click ────────────────────────
   function openExe(path) {
     exePath = String(path || "")
@@ -628,6 +680,18 @@ Panel {
     pendingRemove = ""
     notice = ""
     vm.refresh()
+  }
+
+  // What the IPC answers run on the copy they were handed to: the panel's own
+  // open/close, the new-machine dialog, and the .exe picker.
+  function openHere() { root.open() }
+  function closeHere() { root.close() }
+  function toggleHere() { root.toggle() }
+  function newMachineHere() { root.open(); root.openCreate(); return "create" }
+  function openExeHere(path) {
+    root.open()
+    root.openExe(path)
+    return root.mode === "exe" ? "exe" : "ignored"
   }
 
   // The engine stages the file in the instance's shared folder and starts it as
@@ -723,9 +787,25 @@ Panel {
 
   IpcHandler {
     target: root.ipcTarget
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function toggle(): void { root.toggle() }
+    // The shell's IPC reaches one bar copy of this widget, not the copy on the
+    // monitor the user is looking at. open/close/toggle and the dialogs move to
+    // the focused copy, and close finds whichever copy is open.
+    function open(): void {
+      var copy = root.focusedBarCopy("openHere")
+      if (copy && copy !== root) copy.openHere()
+      else root.openHere()
+    }
+    function close(): void {
+      var copy = root.openBarCopy()
+      if (copy && copy !== root) copy.closeHere()
+      else root.closeHere()
+    }
+    function toggle(): void {
+      var target = root.openBarCopy()
+      if (!target) target = root.focusedBarCopy("toggleHere")
+      if (target && target !== root) target.toggleHere()
+      else root.toggleHere()
+    }
     function refresh(): string { vm.refresh(); return "ok" }
     function status(): string {
       if (!vm.installed) return "engine not installed"
@@ -740,13 +820,18 @@ Panel {
       return root.runEngine(["launch", String(name)]) ? "launched" : "busy"
     }
     // Open the new-machine dialog from outside, for a keybinding or a script.
-    function newMachine(): string { root.open(); root.openCreate(); return "create" }
+    function newMachine(): string {
+      var copy = root.focusedBarCopy("newMachineHere")
+      if (copy && copy !== root) return copy.newMachineHere()
+      return root.newMachineHere()
+    }
     // A .exe the desktop handed over: ask which machine runs it. The argument
-    // comes from the .desktop entry, so it is a path, not an argv list.
+    // comes from the .desktop entry, so it is a path, not an argv list. The
+    // picker drops down on the focused monitor, over the file manager's screen.
     function openExe(path: string): string {
-      root.open()
-      root.openExe(path)
-      return root.mode === "exe" ? "exe" : "ignored"
+      var copy = root.focusedBarCopy("openExeHere")
+      if (copy && copy !== root) return copy.openExeHere(path)
+      return root.openExeHere(path)
     }
     // What the panel is showing and holding, for a script or a person checking
     // it from outside without reading the screen.

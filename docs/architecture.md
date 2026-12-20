@@ -235,7 +235,14 @@ sets the mode, stores the file's base name for display, and the panel renders th
 pick list with the rows' controls hidden: in this mode a row is a button, not a
 machine to manage. The heading and the one body line exist to answer the question
 the file manager raises — *this is a Windows program; Linux cannot run it* — so the
-choice reads as a choice about where, not whether.
+choice reads as a choice about where, not whether. Every monitor's bar builds its
+own copy of the widget and the shell's IPC reaches only the first copy that claimed
+the target, so the handler hands `openExe` (and the panel's own `open`, `close`,
+`toggle` and `newMachine`) to the copy whose bar is on Hyprland's focused output:
+the panel drops down over the file manager's screen, not whichever output's bar
+registered first, and `close` finds whichever copy has a panel open.
+`tests/qml/shell.qml` checks the copy selection with stand-in copies, including the
+empty and unknown screen fallbacks.
 
 **The run is the engine's own `--install`.** `runExe` calls `--install <file>
 --instance <name>`, so the file is copied into that instance's shared folder and
