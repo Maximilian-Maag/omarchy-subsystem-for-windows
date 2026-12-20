@@ -132,9 +132,10 @@ pass "installer magic is checked, not the file extension"
 
 # --- install stages the file and drives the guest over RDP -----------------
 
-# Capture what the client would send to the guest, then exit as a closed window
-# would. The client takes its arguments on stdin (/args-from:stdin).
-printf '#!/bin/bash\ncat >"%s/xfreerdp-args"\nexit 0\n' "$TMPDIR" >"$STUB_BIN/xfreerdp3"
+# Capture what the client would send to the guest and the launcher that was
+# live while it ran, then exit as a closed window would. The client takes its
+# arguments on stdin (/args-from:stdin).
+printf '#!/bin/bash\ncat >"%s/xfreerdp-args"\ncp "$HOME/Windows-plain/osw-install.vbs" "%s/install-vbs" 2>/dev/null\nexit 0\n' "$TMPDIR" "$TMPDIR" >"$STUB_BIN/xfreerdp3"
 chmod +x "$STUB_BIN/xfreerdp3"
 
 select_instance plain
@@ -143,22 +144,31 @@ install_out=$(install_exe "$pe" "" false false 2>&1) ||
 shared="$HOME/Windows-plain"
 [[ -f $shared/setup.exe ]] || fail "installer was not staged in the shared folder"
 cmp -s "$pe" "$shared/setup.exe" || fail "staged installer differs from the source"
-grep -qxF '/shell:"\\host.lan\Data\setup.exe"' "$TMPDIR/xfreerdp-args" ||
-  fail "the guest was not told to run the staged installer: [$(tr '\n' ' ' <"$TMPDIR/xfreerdp-args")]"
+# The Windows image autologons a console session and ignores /shell on a
+# reconnecting client, so the installer has to arrive as a RemoteApp window;
+# an alternate shell would just show the desktop.
+! grep -q '/shell:' "$TMPDIR/xfreerdp-args" ||
+  fail "install still relies on an alternate shell: [$(tr '\n' ' ' <"$TMPDIR/xfreerdp-args")]"
+grep -qxF "/app:program:C:\\Windows\\System32\\wscript.exe,cmd:\\\\host.lan\\Data\\osw-install.vbs" "$TMPDIR/xfreerdp-args" ||
+  fail "the installer was not published as a RemoteApp: [$(tr '\n' ' ' <"$TMPDIR/xfreerdp-args")]"
+grep -qF 'fso.CopyFile "\\host.lan\Data\setup.exe", dst, True' "$TMPDIR/install-vbs" ||
+  fail "the launcher does not copy the staged installer to %TEMP%: [$(cat "$TMPDIR/install-vbs" 2>/dev/null)]"
+grep -qF 'shell.Run(Chr(34) & dst & Chr(34) & "", 1, True)' "$TMPDIR/install-vbs" ||
+  fail "the launcher does not run the local copy: [$(cat "$TMPDIR/install-vbs" 2>/dev/null)]"
 grep -q '^/v:127\.0\.0\.1:' "$TMPDIR/xfreerdp-args" || fail "the client was not pointed at the VM"
 # The image's Samba server answers to "host", but the guest opens \\host.lan\Data;
 # without the alias the staged file is unreachable. The fix must run before the
 # client is launched.
 grep -q 'netbios aliases' "$TMPDIR/docker-calls" ||
   fail "the Samba alias was not applied before the install: [$(cat "$TMPDIR/docker-calls" 2>/dev/null)]"
-pass "install stages the file, fixes the Samba name and runs it through RDP"
+pass "install stages the file, fixes the Samba name and runs it as a RemoteApp"
 
 # An MSI goes through msiexec, and --args is appended verbatim.
 select_instance plain
 install_exe "$msi" "/qn" false false >/dev/null 2>&1 ||
   fail "install_exe failed for an MSI"
-grep -qxF '/shell:msiexec /i "\\host.lan\Data\setup.msi" /qn' "$TMPDIR/xfreerdp-args" ||
-  fail "MSI install did not build a msiexec command: [$(tr '\n' ' ' <"$TMPDIR/xfreerdp-args")]"
+grep -qF 'shell.Run("msiexec /i " & Chr(34) & dst & Chr(34) & " /qn", 1, True)' "$TMPDIR/install-vbs" ||
+  fail "MSI install did not build a msiexec command: [$(cat "$TMPDIR/install-vbs" 2>/dev/null)]"
 pass "an MSI installs through msiexec with the caller's arguments"
 
 # --- install refuses what it cannot do -------------------------------------

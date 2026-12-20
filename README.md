@@ -162,8 +162,11 @@ Esc            cancel
 ```
 
 The chosen machine gets it through the engine's own path (`--install <file>
---instance <name>`): the file is copied into the guest's share and started there,
-and the machine is started first if it was down. The handler is a plain script,
+--instance <name>`): the file is copied into the guest's share and started there
+as a one-shot RemoteApp — the window that opens is the installer's own, and the
+Windows desktop stays closed (the image autologons a console session, which
+makes an RDP alternate shell fall back to the desktop) — and the machine is
+started first if it was down. The handler is a plain script,
 so it also works without the widget: it asks in a terminal with `gum`, or says
 that there are no machines yet. From a shell the same thing is
 
