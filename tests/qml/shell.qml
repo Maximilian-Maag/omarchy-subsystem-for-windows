@@ -72,6 +72,28 @@ ShellRoot {
       check("the running one is counted", panel.service.running, 1)
       check("the cursor starts on the first", panel.selected ? panel.selected.name : "-", "games")
 
+      console.log("a machine still downloading is not ready")
+      panel.service.apply(joined([
+        { name: "boot", version: "11", ram: "4G", cores: "2", disk: "64G",
+          internet: "on", webPort: 8009, rdpPort: 3392, status: "running",
+          ready: false, phase: "downloading", progress: 42, progressText: "42%",
+          gpu: "off", audio: "off" },
+        { name: "ready", version: "11", ram: "4G", cores: "2", disk: "64G",
+          internet: "on", webPort: 8007, rdpPort: 3390, status: "running",
+          ready: true, phase: "", progress: null, progressText: "",
+          gpu: "off", audio: "off" }
+      ]))
+      check("only the booted guest counts as ready", panel.readyCount(), 1)
+      check("the downloading one counts as preparing", panel.preparingCount(), 1)
+      check("the row text names the download", panel.phaseText(panel.service.instances[0]),
+            "Downloading 42%")
+      check("a ready machine has no phase text", panel.phaseText(panel.service.instances[1]), "")
+      check("a percentage becomes a fraction", panel.progressFraction(panel.service.instances[0]), 42)
+      check("a size-only download has no fraction",
+            panel.progressFraction({ status: "running", phase: "downloading", progress: null,
+                                     progressText: "5.4 GB" }), -1)
+      panel.service.apply(joined(fixture()))
+
       console.log("the keys reach the panel")
       panel.keys.moveRequested(0, 1)
       check("j reaches the next machine", panel.selected.name, "work")

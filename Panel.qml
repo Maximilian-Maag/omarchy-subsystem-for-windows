@@ -102,6 +102,7 @@ Panel {
   readonly property string iconNetwork: String.fromCodePoint(0xF059F)  // md-web
   readonly property string iconGpu: String.fromCodePoint(0xF08AE)      // md-expansion-card
   readonly property string iconSound: String.fromCodePoint(0xF057E)    // md-volume-high
+  readonly property string iconDownload: String.fromCodePoint(0xF01DA) // md-download
 
   // What the bar label says: the Windows mark, and the count of instances running.
   // A horizontal bar has room for both on one line; a vertical slot is one icon
@@ -111,6 +112,49 @@ Panel {
   function barLabel(running, isVertical) {
     if (running <= 0) return iconWindows
     return isVertical ? iconWindows + "\n" + running : iconWindows + " " + running
+  }
+
+  // A running container is not a booted guest. Until the engine says the phase
+  // is over, the machine is still downloading the ISO image or installing
+  // Windows; it must not count as ready or offer Connect.
+  function booting(inst) {
+    return !!inst && String(inst.status) === "running" && String(inst.phase || "") !== ""
+  }
+
+  function readyCount() {
+    var n = 0
+    for (var i = 0; i < vm.instances.length; i++)
+      if (String(vm.instances[i].status) === "running" && !booting(vm.instances[i])) n++
+    return n
+  }
+
+  function preparingCount() {
+    var n = 0
+    for (var i = 0; i < vm.instances.length; i++)
+      if (booting(vm.instances[i])) n++
+    return n
+  }
+
+  function phaseText(inst) {
+    if (!booting(inst)) return ""
+    var phase = String(inst.phase || "")
+    var word = phase === "downloading" ? "Downloading"
+             : phase === "installing" ? "Installing"
+             : phase === "starting" ? "Starting" : "Preparing"
+    var detail = String(inst.progressText || "")
+    if (detail === "" && inst.progress !== null && inst.progress !== undefined)
+      detail = String(Math.floor(Number(inst.progress))) + "%"
+    return word + (detail !== "" ? " " + detail : "")
+  }
+
+  // -1 means the engine could not compute a percentage (the single-connection
+  // fallback only reports bytes); the row then animates an indeterminate bar.
+  function progressFraction(inst) {
+    if (!inst || inst.progress === null || inst.progress === undefined || inst.progress === "")
+      return -1
+    var value = Number(inst.progress)
+    if (isNaN(value)) return -1
+    return Math.max(0, Math.min(100, value))
   }
 
   property string nameBuffer: ""
@@ -685,7 +729,9 @@ Panel {
     function refresh(): string { vm.refresh(); return "ok" }
     function status(): string {
       if (!vm.installed) return "engine not installed"
-      return vm.count + " instance(s), " + vm.running + " running"
+      var preparing = root.preparingCount()
+      return vm.count + " instance(s), " + root.readyCount() + " running" +
+        (preparing > 0 ? ", " + preparing + " preparing" : "")
     }
     // The panel's own serialisation applies here too: a launch asked for while
     // another command runs is refused rather than queued behind a call the
@@ -723,12 +769,18 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.barLabel(vm.running, root.vertical)
+    text: root.barLabel(root.readyCount(), root.vertical)
     fontSize: Style.font.body
-    foreground: vm.running > 0 ? root.barForeground : Qt.darker(root.barForeground, 1.6)
-    tooltipText: vm.running > 0
-      ? vm.running + " of " + vm.count + " instance(s) running"
-      : (vm.count + " instance(s), none running")
+    foreground: root.readyCount() > 0 ? root.barForeground : Qt.darker(root.barForeground, 1.6)
+    tooltipText: {
+      var ready = root.readyCount()
+      var preparing = root.preparingCount()
+      if (ready === 0 && preparing === 0)
+        return vm.count + (vm.count === 1 ? " instance" : " instances") + ", none running"
+      var out = ready > 0 ? ready + " running" : ""
+      if (preparing > 0) out += (out !== "" ? ", " : "") + preparing + " preparing"
+      return out + " of " + vm.count + " instance(s)"
+    }
     onPressed: function (buttonCode) {
       if (buttonCode === Qt.RightButton) {
         root.close()
@@ -860,8 +912,11 @@ Panel {
             if (root.mode === "confirm") return "type the name to confirm"
             if (root.mode !== "list") return "Enter saves · Esc cancels"
             if (vm.count === 0) return "no instances"
+            var ready = root.readyCount()
+            var preparing = root.preparingCount()
             return vm.count + (vm.count === 1 ? " instance" : " instances") +
-                   (vm.running > 0 ? " — " + vm.running + " running" : "")
+                   (ready > 0 ? " — " + ready + " running" : "") +
+                   (preparing > 0 ? (ready > 0 ? " · " : " — ") + preparing + " preparing" : "")
           }
           foreground: root.foreground
           fontFamily: root.fontFamily
@@ -917,6 +972,8 @@ Panel {
 
               readonly property bool current: index === root.cursor
               readonly property bool running: modelData.status === "running"
+              readonly property bool preparing: root.booting(modelData)
+              readonly property real progressPercent: root.progressFraction(modelData)
 
               width: parent.width
               height: line.implicitHeight + Style.spacing.rowPaddingX
@@ -930,6 +987,11 @@ Panel {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                   root.cursor = row.index
+                  // A machine that is still downloading or installing has no
+                  // session to hand over yet; selecting it lets Enter/Esc be
+                  // tried deliberately, but a click does not launch into a
+                  // refusal that only repeats the row's own message.
+                  if (row.preparing) return
                   if (root.mode === "exe") root.runExe(row.index)
                   else root.launchSelected()
                 }
@@ -958,8 +1020,10 @@ Panel {
 
                 Text {
                   textFormat: Text.PlainText
-                  text: row.running ? root.iconRunning : root.iconStopped
-                  color: row.running ? root.foreground : root.dim
+                  text: row.preparing
+                    ? root.iconDownload
+                    : (row.running ? root.iconRunning : root.iconStopped)
+                  color: row.running && !row.preparing ? root.foreground : root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.body
                   Layout.alignment: Qt.AlignVCenter
@@ -976,10 +1040,42 @@ Panel {
                   elide: Text.ElideRight
                 }
 
+                // First boot progress: the ISO download and the unattended
+                // install report a number or a byte count; until the guest
+                // exists, "running" would be a lie.
+                Item {
+                  visible: row.preparing
+                  Layout.preferredWidth: Style.space(72)
+                  Layout.preferredHeight: Style.space(8)
+                  Layout.alignment: Qt.AlignVCenter
+
+                  Rectangle {
+                    anchors.fill: parent
+                    radius: height / 2
+                    color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
+
+                    Rectangle {
+                      height: parent.height
+                      radius: parent.radius
+                      color: root.foreground
+                      width: row.progressPercent >= 0
+                        ? Math.max(parent.height, parent.width * row.progressPercent / 100)
+                        : parent.width * 0.35
+
+                      SequentialAnimation on opacity {
+                        running: row.progressPercent < 0
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.3; duration: 700; easing.type: Easing.InOutQuad }
+                        NumberAnimation { to: 1.0; duration: 700; easing.type: Easing.InOutQuad }
+                      }
+                    }
+                  }
+                }
+
                 Text {
                   textFormat: Text.PlainText
-                  text: String(row.modelData.status)
-                  color: row.running ? root.foreground : root.dim
+                  text: row.preparing ? root.phaseText(row.modelData) : String(row.modelData.status)
+                  color: row.running && !row.preparing ? root.foreground : root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.caption
                 }
@@ -989,9 +1085,9 @@ Panel {
                 // that apply are offered: play for a stopped machine, stop and
                 // restart for a running one.
                 PanelActionButton {
-                  visible: root.mode === "exe"
+                  visible: root.mode === "exe" && !row.preparing
                   iconText: row.running ? root.iconConnect : root.iconStart
-                  tooltipText: root.mode === "exe" ? "Run on " + row.modelData.name : ""
+                  tooltipText: "Run on " + row.modelData.name
                   foreground: root.foreground
                   onClicked: root.runExe(row.index)
                 }
@@ -1005,7 +1101,7 @@ Panel {
                 }
 
                 PanelActionButton {
-                  visible: root.mode === "list" && row.running
+                  visible: root.mode === "list" && row.running && !row.preparing
                   iconText: root.iconConnect
                   tooltipText: "Connect"
                   foreground: root.foreground
@@ -1021,7 +1117,7 @@ Panel {
                 }
 
                 PanelActionButton {
-                  visible: root.mode === "list" && row.running
+                  visible: root.mode === "list" && row.running && !row.preparing
                   iconText: root.iconRestart
                   tooltipText: "Restart"
                   foreground: root.foreground

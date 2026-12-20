@@ -188,6 +188,61 @@ grep -q '"name":"work"' <<<"$json" || fail "json listing missed the named instan
 grep -q '"webPort":8007' <<<"$json" || fail "json listing lost the web port"
 pass "instances listing reports the metadata in plain and json form"
 
+# --- a first boot reports its phase and download progress --------------------
+
+# A running container is not a booted guest: dockurr's own status page and the
+# aria2 counter say whether it is downloading, installing or done, and QEMU's
+# presence is what makes it ready.
+select_instance work
+docker() {
+  case $1 in
+    inspect)
+      [[ $* == *omarchy-windows-work* ]] || return 1
+      printf 'running\n'
+      ;;
+    exec)
+      printf '%s\n' "$progress_fixture"
+      ;;
+    top)
+      printf 'UID PID PPID C STIME TTY TIME CMD\n'
+      if [[ ${qemu_fixture:-0} == 1 ]]; then
+        printf 'root 383 7 2 00:29 ? 00:16 qemu-system-x86_64 -m 4G\n'
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+progress_fixture='M:<p class="loading">Downloading Windows 11 (5.4 GB)</p>'
+json=$(list_instances --json)
+grep -q '"ready":false' <<<"$json" || fail "a downloading container was reported ready: $json"
+grep -q '"phase":"downloading"' <<<"$json" || fail "download phase missing: $json"
+grep -q '"progress":null' <<<"$json" || fail "size-only download claimed a percentage: $json"
+grep -q '"progressText":"5.4 GB"' <<<"$json" || fail "download byte count missing: $json"
+plain=$(list_instances)
+grep -q '^work .*downloading 5\.4 GB' <<<"$plain" || fail "plain listing hid the download: $plain"
+pass "a download with only a byte count is not ready and reports the size"
+
+progress_fixture=$'M:<p class="loading">Downloading Windows 11...</p>\nC:4520000000:10000000000'
+json=$(list_instances --json)
+grep -q '"progress":45,' <<<"$json" || fail "aria2 counter did not become a percentage: $json"
+grep -q '"progressText":"45%"' <<<"$json" || fail "percentage text missing: $json"
+
+progress_fixture='M:<p class="loading">Installing Windows 11...</p>'
+json=$(list_instances --json)
+grep -q '"phase":"installing"' <<<"$json" || fail "install phase missing: $json"
+
+progress_fixture=''
+qemu_fixture=1
+json=$(list_instances --json)
+grep -q '"ready":true' <<<"$json" || fail "a booted guest was not ready: $json"
+grep -q '"phase":""' <<<"$json" || fail "a booted guest kept a phase: $json"
+pass "download percent, install phase and a booted guest are told apart"
+
+unset -f docker
+progress_fixture=''
+qemu_fixture=0
+
 # --- selecting an instance moves every derived path ------------------------
 
 select_instance work
