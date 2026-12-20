@@ -28,8 +28,8 @@
       "The compose file lives in a root-owned directory and is written only by the elevated, input-validated write_compose action",
       "launch starts the VM if needed and connects over RDP; a session that connected but ended stops the VM, a failed connection leaves it running and says so",
       "The internet toggle recreates the container's network attachment with masquerading disabled, so an offline instance cannot reach the network",
-      "instances --json reports each VM's name, state, ports and storage; the bar widget reads exactly that, so the panel never guesses",
-      "The bar widget marks running machines with icons, lists instances, and launches, stops, edits, creates or removes them by pointer or keyboard, with 1-9 jumping straight to a machine"
+      "instances --json reports each VM's name, state, phase, download progress, ports and storage; the bar widget reads exactly that, so the panel never guesses and a first boot with its ISO still downloading is never shown as running",
+      "The bar widget marks running machines with icons, shows a download progress bar while a first boot prepares, lists instances, and launches, stops, edits, creates or removes them by pointer or keyboard, with 1-9 jumping straight to a machine"
     ]
   }
 }

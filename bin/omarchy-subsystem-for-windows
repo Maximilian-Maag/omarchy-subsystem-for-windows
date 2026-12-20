@@ -1454,7 +1454,7 @@ __priv_down() { dc down; }
 # guest's Connection Confirm (0xd0), which needs no credentials. The port is a
 # parameter so this can be tested against a real socket rather than a stub.
 rdp_confirm() {
-  timeout 2 bash -c '
+  timeout "${2:-2}" bash -c '
     exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
     printf "\x03\x00\x00\x13\x0e\xe0\x00\x00\x00\x00\x00\x01\x00\x08\x00\x03\x00\x00\x00" >&3
     [[ $(head -c 6 <&3 | od -An -tx1) == " 03 00 "*" d0" ]]
@@ -1470,9 +1470,59 @@ rdp_port_ready() { rdp_confirm "$RDP_PORT"; }
 # `docker top` reads the container's process table without entering it, so this
 # costs nothing when Docker access itself is gated.
 guest_running() {
-  local listing
-  listing=$(docker top "$CONTAINER" 2>/dev/null) || return 1
+  local container=${1:-$CONTAINER} listing
+  listing=$(docker top "$container" 2>/dev/null) || return 1
   grep -q 'qemu-system' <<<"$listing"
+}
+
+# The container's own web-console page says what dockurr is doing while the
+# guest does not exist yet: downloading the ISO image, extracting it, building
+# the disk, installing Windows. It lives at /run/shm/msg.html and is removed
+# once the guest booted. While aria2 downloads with several connections its
+# completed/total byte counter sits in one of /dev/shm/tmp.*; single-connection
+# downloads only carry a human size in the page. Print the message, a percent
+# when one can be computed, and the size when not — tab-separated; fail when the
+# container has no status page (which is what a booted guest looks like).
+container_progress() {
+  local container=$1 output raw="" bytes="" total="" text percent="" detail="" line
+  output=$(docker exec "$container" sh -c '
+    if [ -f /run/shm/msg.html ]; then
+      printf "M:%s\n" "$(tr "\n" " " </run/shm/msg.html)"
+    fi
+    for f in /dev/shm/tmp.*; do
+      [ -f "$f" ] || continue
+      a=""; b=""; rest=""
+      read -r a b rest < "$f" 2>/dev/null || continue
+      case "$a" in ""|*[!0-9]*) continue ;; esac
+      case "$b" in ""|*[!0-9]*) continue ;; esac
+      [ -z "$rest" ] || continue
+      [ "$b" -gt 0 ] 2>/dev/null || continue
+      printf "C:%s:%s\n" "$a" "$b"
+      break
+    done
+  ' 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    case $line in
+      M:*) raw=${line#M:} ;;
+      C:*) line=${line#C:}; bytes=${line%%:*}; total=${line##*:} ;;
+    esac
+  done <<<"$output"
+  [[ -n $raw ]] || return 1
+  # Every kind of page carries the message; strip the markup dockurr wraps it
+  # in, and unescape the few entities its own escape() writes.
+  text=$(printf '%s' "$raw" | sed -e 's/<[^>]*>//g' \
+    -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&#39;/'/g" -e 's/&amp;/\&/g' |
+    tr '\n' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  [[ -n $text ]] || return 1
+  if [[ $text =~ ([0-9]+(\.[0-9]+)?)% ]]; then
+    percent=${BASH_REMATCH[1]}
+  elif [[ -n $bytes && -n $total && $total -gt 0 ]]; then
+    percent=$((bytes * 100 / total))
+  elif [[ $text =~ \(([0-9.]+[[:space:]]?[KMGT]?B)\) ]]; then
+    detail=${BASH_REMATCH[1]}
+  fi
+  [[ -n $percent ]] && detail="${percent}%"
+  printf '%s\037%s\037%s\n' "$text" "$percent" "$detail"
 }
 
 # Bring the VM up and wait until the guest reports it booted and its RDP service
@@ -3483,6 +3533,7 @@ create_windows() {
 # interface for the app; the plain form is for humans.
 list_instances() {
   local json=0 conf name version ram cores disk internet web rdp status count=0
+  local container ready phase progress progress_text phase_text result pct detail display
   [[ ${1:-} == --json ]] && json=1
   for conf in "$RUNTIME_BASE/instance.conf" "$RUNTIME_BASE"/instances/*/instance.conf; do
     [[ -f $conf ]] || continue
@@ -3502,18 +3553,48 @@ list_instances() {
     fi
     # The default instance keeps the historical container name; a named one is
     # suffixed. An absent container is reported as "stopped", not an error.
-    local container="omarchy-windows"
+    container="omarchy-windows"
     [[ $name == default ]] || container="omarchy-windows-$name"
     status=$(docker inspect --format='{{.State.Status}}' "$container" 2>/dev/null || true)
     [[ -n $status ]] || status="stopped"
+    # A running container is not a booted guest: dockurr runs for tens of
+    # minutes downloading the ISO, building the disk and installing Windows
+    # before QEMU exists. The container's own status page says which of those it
+    # is doing, and the first boot must not read as a ready machine in the bar.
+    ready=false phase="" progress=null progress_text=""
+    if [[ $status == running ]]; then
+      if result=$(container_progress "$container") && [[ -n $result ]]; then
+        IFS=$'\037' read -r phase_text pct detail <<<"$result"
+        progress_text=${detail:-}
+        [[ -n $pct ]] && progress=$pct
+        case "${phase_text,,}" in
+          downloading*) phase=downloading ;;
+          *) phase=installing ;;
+        esac
+      elif guest_running "$container"; then
+        # QEMU running is the VM booted, not Windows finished installing: the
+        # unattended setup still needs minutes and only RDP proves a usable
+        # guest, so keep saying installing until it answers.
+        if rdp_confirm "$rdp" 1; then
+          ready=true
+        else
+          phase=installing
+        fi
+      else
+        phase=starting
+      fi
+    fi
+    display=$status
+    [[ -n $phase ]] && display="$phase${progress_text:+ $progress_text}"
     if ((json)); then
-      printf '{"name":"%s","version":"%s","ram":"%s","cores":"%s","disk":"%s","internet":"%s","webPort":%s,"rdpPort":%s,"status":"%s","gpu":"%s","audio":"%s"}\n' \
+      printf '{"name":"%s","version":"%s","ram":"%s","cores":"%s","disk":"%s","internet":"%s","webPort":%s,"rdpPort":%s,"status":"%s","ready":%s,"phase":"%s","progress":%s,"progressText":"%s","gpu":"%s","audio":"%s"}\n' \
         "$name" "$version" "$ram" "$cores" "$disk" "$internet" "${web:-0}" "${rdp:-0}" "$status" \
+        "$ready" "$phase" "$progress" "$progress_text" \
         "$(sed -n 's/^GPU=//p' "$conf" | head -1)" \
         "$(sed -n 's/^AUDIO=//p' "$conf" | head -1)"
     else
       printf '%-12s %-8s %-6s %-5s %-6s %-4s %-6s %-6s %s\n' \
-        "$name" "$version" "$ram" "$cores" "$disk" "$internet" "$web" "$rdp" "$status"
+        "$name" "$version" "$ram" "$cores" "$disk" "$internet" "$web" "$rdp" "$display"
     fi
   done
   if ((count == 0 && !json)); then

@@ -89,6 +89,20 @@ The state dot became a monitor for a running machine and a pause mark for a
 stopped one, and each row carries its number in front so the digit shortcut is
 visible.
 
+A container that is still on its first boot — downloading the Windows ISO,
+extracting it, installing Windows — is not shown as running: the row gets a
+download icon, a progress bar and what the container itself reports. When the
+download has a known total (the multi-connection aria2 path) the bar fills to
+the percentage and says so; the single-connection fallback only reports bytes,
+so the bar pulses and the downloaded size is printed instead. While a machine
+is preparing it is not counted as running in the bar, offers no Connect or
+Restart icon, and a click selects it instead of launching into a refusal.
+Readiness is proven by the guest answering RDP; QEMU merely booting still
+counts as `installing` while the unattended setup runs.
+`osw instances` and `instances --json` expose the same state as `phase`
+(`downloading`/`installing`/`starting`), `ready`, `progress` and
+`progressText`.
+
 `SUPER + ALT + W` opens the panel from anywhere; `./install.sh` writes that
 binding into `~/.config/hypr/osw-bindings.lua` and includes it from
 `hyprland.lua`.

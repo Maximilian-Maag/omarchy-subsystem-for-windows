@@ -95,11 +95,11 @@ grep -qF 'iconWindows: String.fromCodePoint(0xF05B3)' "$PANEL" ||
   fail "the bar label has no Windows mark"
 grep -qF 'readonly property bool vertical: bar ? bar.vertical : false' "$PANEL" ||
   fail "the panel never asks its bar whether it is vertical"
-grep -qF 'text: root.barLabel(vm.running, root.vertical)' "$PANEL" ||
-  fail "the bar label is not built from the count and the bar's orientation"
-grep -qF 'instance(s) running' "$PANEL" ||
-  fail "the mark has no words to fall back on"
-pass "the bar label is the Windows mark and a count, laid out for the bar it sits in"
+grep -qF 'text: root.barLabel(root.readyCount(), root.vertical)' "$PANEL" ||
+  fail "the bar label is not built from the ready count and the bar's orientation"
+grep -qF 'preparing' "$PANEL" ||
+  fail "the mark has no words for a preparing machine"
+pass "the bar label is the Windows mark and a ready count, laid out for the bar it sits in"
 
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin validate "$ROOT" >/dev/null 2>&1 || fail "omarchy plugin validate accepts the manifest"
