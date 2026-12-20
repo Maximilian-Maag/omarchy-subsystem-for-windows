@@ -97,6 +97,8 @@ the percentage and says so; the single-connection fallback only reports bytes,
 so the bar pulses and the downloaded size is printed instead. While a machine
 is preparing it is not counted as running in the bar, offers no Connect or
 Restart icon, and a click selects it instead of launching into a refusal.
+Readiness is proven by the guest answering RDP; QEMU merely booting still
+counts as `installing` while the unattended setup runs.
 `osw instances` and `instances --json` expose the same state as `phase`
 (`downloading`/`installing`/`starting`), `ready`, `progress` and
 `progressText`.

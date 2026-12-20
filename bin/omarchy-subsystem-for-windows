@@ -1454,7 +1454,7 @@ __priv_down() { dc down; }
 # guest's Connection Confirm (0xd0), which needs no credentials. The port is a
 # parameter so this can be tested against a real socket rather than a stub.
 rdp_confirm() {
-  timeout 2 bash -c '
+  timeout "${2:-2}" bash -c '
     exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
     printf "\x03\x00\x00\x13\x0e\xe0\x00\x00\x00\x00\x00\x01\x00\x08\x00\x03\x00\x00\x00" >&3
     [[ $(head -c 6 <&3 | od -An -tx1) == " 03 00 "*" d0" ]]
@@ -3572,7 +3572,14 @@ list_instances() {
           *) phase=installing ;;
         esac
       elif guest_running "$container"; then
-        ready=true
+        # QEMU running is the VM booted, not Windows finished installing: the
+        # unattended setup still needs minutes and only RDP proves a usable
+        # guest, so keep saying installing until it answers.
+        if rdp_confirm "$rdp" 1; then
+          ready=true
+        else
+          phase=installing
+        fi
       else
         phase=starting
       fi

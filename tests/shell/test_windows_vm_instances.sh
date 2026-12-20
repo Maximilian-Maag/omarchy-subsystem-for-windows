@@ -213,6 +213,9 @@ docker() {
   esac
 }
 
+rdp_fixture=0
+rdp_confirm() { ((rdp_fixture)); }
+
 progress_fixture='M:<p class="loading">Downloading Windows 11 (5.4 GB)</p>'
 json=$(list_instances --json)
 grep -q '"ready":false' <<<"$json" || fail "a downloading container was reported ready: $json"
@@ -234,14 +237,18 @@ grep -q '"phase":"installing"' <<<"$json" || fail "install phase missing: $json"
 
 progress_fixture=''
 qemu_fixture=1
+rdp_fixture=0
 json=$(list_instances --json)
-grep -q '"ready":true' <<<"$json" || fail "a booted guest was not ready: $json"
+grep -q '"ready":false' <<<"$json" || fail "a VM booting with no RDP answer was ready: $json"
+grep -q '"phase":"installing"' <<<"$json" || fail "QEMU without RDP was not still installing: $json"
+rdp_fixture=1
+json=$(list_instances --json)
+grep -q '"ready":true' <<<"$json" || fail "a booted guest answering RDP was not ready: $json"
 grep -q '"phase":""' <<<"$json" || fail "a booted guest kept a phase: $json"
 pass "download percent, install phase and a booted guest are told apart"
 
-unset -f docker
-progress_fixture=''
-qemu_fixture=0
+unset -f docker rdp_confirm
+rdp_fixture=0
 
 # --- selecting an instance moves every derived path ------------------------
 
