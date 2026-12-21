@@ -201,6 +201,38 @@ ShellRoot {
       check("one overlong line keeps its end, marked as cut",
             panel.service.errorExcerpt(wide), "…\n" + new Array(201).join("x"))
 
+      console.log("the picker opens on the focused monitor")
+      var copyCalls = []
+      var standInCopy = function (name) {
+        return { barScreenName: name, openExeHere: function (path) {
+          copyCalls.push(name + ":" + path)
+          return "exe"
+        } }
+      }
+      var copies = [standInCopy("DP-1"), standInCopy("DP-2")]
+      check("the copy on the focused screen is chosen",
+            panel.barCopyOnScreen(copies, "DP-2") === copies[1], true)
+      check("a copy on another screen is not chosen",
+            panel.barCopyOnScreen(copies, "DP-1") === copies[0], true)
+      check("no focused screen leaves the request here",
+            panel.barCopyOnScreen(copies, ""), null)
+      check("an unknown screen leaves the request here",
+            panel.barCopyOnScreen(copies, "HDMI-A-9"), null)
+      check("the picker answers exe from the target copy",
+            copies[1].openExeHere("/tmp/a.exe"), "exe")
+      check("and it was handed the path", copyCalls.join("|"), "DP-2:/tmp/a.exe")
+      check("a copy without the asked method is passed over",
+            panel.barCopyOnScreen([{ barScreenName: "DP-1" }], "DP-1"), null)
+      check("the IPC path lands on this copy without a bar",
+            panel.focusedBarCopy("openExeHere"), null)
+      check("and close finds no open copy without a bar",
+            panel.openBarCopy(), null)
+      panel.closeDialog()
+      check("openExeHere opens this copy's picker",
+            panel.openExeHere("/tmp/b.exe"), "exe")
+      check("in exe mode", panel.mode, "exe")
+      panel.keys.closeRequested()
+
       console.log("delete asks for the machine's name")
       panel.cursor = 1
       var idle = JSON.stringify(panel.lastCommand)

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The widget's IPC follows the focused monitor.** Every monitor's bar builds its
+  own copy of the widget and the shell's IPC reaches only the first copy that claimed
+  the target, so double-clicking a Windows program could drop the picker on another
+  screen. `openExe`, `open`, `close`, `toggle` and `newMachine` now hand the call to
+  the copy whose bar sits on Hyprland's focused output, and `close` finds whichever
+  copy has a panel open. `tests/qml/shell.qml` checks the choice and its fallbacks.
+
 ## [0.3.4] - 2026-12-16
 
 ### Fixed
